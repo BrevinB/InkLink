@@ -3,6 +3,7 @@
 // SDK drift is contained. Audio (mic) is off by default to avoid echo during local 2-tab testing.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ConnectionQuality,
   ConnectionState,
   type Participant,
   type RemoteTrack,
@@ -18,6 +19,7 @@ export interface ParticipantInfo {
   isLocal: boolean;
   videoTrack: Track | undefined;
   videoMuted: boolean;
+  quality: ConnectionQuality;
 }
 
 export interface LiveKitConnectOptions {
@@ -36,7 +38,14 @@ function snapshot(room: Room): ParticipantInfo[] {
   const lp = room.localParticipant;
   const lc = cameraOf(lp);
   const list: ParticipantInfo[] = [
-    { identity: lp.identity, name: lp.name || lp.identity, isLocal: true, videoTrack: lc.track, videoMuted: lc.muted },
+    {
+      identity: lp.identity,
+      name: lp.name || lp.identity,
+      isLocal: true,
+      videoTrack: lc.track,
+      videoMuted: lc.muted,
+      quality: lp.connectionQuality,
+    },
   ];
   for (const rp of room.remoteParticipants.values()) {
     const rc = cameraOf(rp);
@@ -46,6 +55,7 @@ function snapshot(room: Room): ParticipantInfo[] {
       isLocal: false,
       videoTrack: rc.track,
       videoMuted: rc.muted,
+      quality: rp.connectionQuality,
     });
   }
   return list;
@@ -83,6 +93,7 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
       RoomEvent.ParticipantDisconnected,
       RoomEvent.LocalTrackPublished,
       RoomEvent.LocalTrackUnpublished,
+      RoomEvent.ConnectionQualityChanged,
     ];
     trackEvents.forEach((e) => room.on(e, update));
     room.on(RoomEvent.ConnectionStateChanged, onState);

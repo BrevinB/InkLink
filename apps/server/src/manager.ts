@@ -15,8 +15,10 @@ export interface Socket {
 interface Room {
   state: RoomState;
   sockets: Map<Socket, string>; // socket -> identity
-  /** Wall-clock ms when the room was created; used to reclaim never-joined rooms. */
+  /** Wall-clock ms when the room last had zero sockets (or was created). */
   emptySince: number;
+  /** identity -> ms when their last socket left. Slot is retained until the grace sweep. */
+  disconnectedAt: Map<string, number>;
 }
 
 export class RoomManager {
@@ -34,7 +36,12 @@ export class RoomManager {
   ensureRoom(roomId: string): Room {
     let room = this.rooms.get(roomId);
     if (!room) {
-      room = { state: createRoomState(roomId), sockets: new Map(), emptySince: Date.now() };
+      room = {
+        state: createRoomState(roomId),
+        sockets: new Map(),
+        emptySince: Date.now(),
+        disconnectedAt: new Map(),
+      };
       this.rooms.set(roomId, room);
     }
     return room;
@@ -49,18 +56,34 @@ export class RoomManager {
       return false;
     }
     room.sockets.set(socket, identity);
+    room.disconnectedAt.delete(identity); // back online within grace -> keep existing slot/state
     room.state = addPlayer(room.state, identity, name);
     this.sendTo(socket, { type: 'state', state: room.state });
     this.broadcast(roomId);
     return true;
   }
 
-  /** Reclaim rooms that were created (e.g. via REST) but never had a socket connect. Rooms that
-   *  had players are already deleted by leave() when their last socket disconnects. */
-  sweepEmpty(maxAgeMs: number): void {
+  /**
+   * Reclaim stale state: delete rooms with no sockets older than graceMs, and remove players
+   * disconnected longer than graceMs from still-active rooms. Run periodically. The grace window
+   * lets a refresh / network blip reconnect without losing the room or a player's lore/ink.
+   */
+  sweep(graceMs: number): void {
     const now = Date.now();
     for (const [id, room] of this.rooms) {
-      if (room.sockets.size === 0 && now - room.emptySince > maxAgeMs) this.rooms.delete(id);
+      if (room.sockets.size === 0 && now - room.emptySince > graceMs) {
+        this.rooms.delete(id);
+        continue;
+      }
+      let changed = false;
+      for (const [identity, when] of room.disconnectedAt) {
+        if (now - when > graceMs && !this.isStillConnected(room, identity)) {
+          room.state = removePlayer(room.state, identity);
+          room.disconnectedAt.delete(identity);
+          changed = true;
+        }
+      }
+      if (changed) this.broadcast(id);
     }
   }
 
@@ -80,17 +103,14 @@ export class RoomManager {
     if (!room) return;
     const identity = room.sockets.get(socket);
     room.sockets.delete(socket);
+    // Retain the player slot (lore/ink) for the grace window so a reconnect keeps state.
     if (identity && !this.isStillConnected(room, identity)) {
-      room.state = removePlayer(room.state, identity);
+      room.disconnectedAt.set(identity, Date.now());
     }
-    if (room.sockets.size === 0) {
-      this.rooms.delete(roomId);
-    } else {
-      this.broadcast(roomId);
-    }
+    if (room.sockets.size === 0) room.emptySince = Date.now();
   }
 
-  /** A player may have multiple tabs; only drop the slot when the last one disconnects. */
+  /** A player may have multiple tabs; only consider them gone when the last one disconnects. */
   private isStillConnected(room: Room, identity: string): boolean {
     for (const id of room.sockets.values()) if (id === identity) return true;
     return false;

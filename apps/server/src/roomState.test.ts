@@ -98,13 +98,26 @@ describe('RoomManager', () => {
     expect(JSON.parse(s2.sent.at(-1)!).state.players.find((p: any) => p.id === 'a').lore).toBe(5);
   });
 
-  it('drops the room when the last socket leaves', () => {
+  it('keeps the room briefly after the last socket leaves, then sweeps it', () => {
     const m = new RoomManager();
     const s1 = mockSocket();
     m.join('r1', s1, 'a', 'Ann');
-    expect(m.has('r1')).toBe(true);
     m.leave('r1', s1);
+    expect(m.has('r1')).toBe(true); // grace window
+    m.sweep(-1); // any empty room is past grace
     expect(m.has('r1')).toBe(false);
+  });
+
+  it('retains a player across a brief disconnect so reconnect keeps their lore', () => {
+    const m = new RoomManager();
+    const s1 = mockSocket();
+    m.join('r1', s1, 'a', 'Ann');
+    m.message('r1', 'a', { type: 'adjustLore', playerId: 'a', delta: 7 });
+    m.leave('r1', s1);
+    expect(m.playerCount('r1')).toBe(1); // slot retained
+    const s2 = mockSocket();
+    m.join('r1', s2, 'a', 'Ann'); // reconnect within grace
+    expect(JSON.parse(s2.sent.at(-1)!).state.players.find((p: any) => p.id === 'a').lore).toBe(7);
   });
 
   it('rejects a 5th player without registering their ghost socket', () => {
@@ -124,11 +137,11 @@ describe('RoomManager', () => {
     expect(m.playerCount('r1')).toBe(4);
   });
 
-  it('sweepEmpty reclaims never-joined rooms but keeps occupied ones', () => {
+  it('sweep reclaims never-joined rooms but keeps occupied ones', () => {
     const m = new RoomManager();
     m.ensureRoom('ghost'); // REST-created, no socket ever connects
     m.join('live', mockSocket(), 'a', 'Ann');
-    m.sweepEmpty(-1); // any room empty of sockets is "old enough"
+    m.sweep(-1); // any room empty of sockets is "old enough"
     expect(m.has('ghost')).toBe(false);
     expect(m.has('live')).toBe(true);
   });
@@ -143,6 +156,7 @@ describe('RoomManager', () => {
     m.leave('r1', tab1);
     expect(m.playerCount('r1')).toBe(1); // still here via tab2
     m.leave('r1', tab2);
+    m.sweep(-1);
     expect(m.has('r1')).toBe(false);
   });
 });

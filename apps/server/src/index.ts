@@ -86,9 +86,10 @@ app.get<{ Querystring: { roomId?: string; identity?: string; name?: string } }>(
   },
 );
 
-// Reclaim never-joined rooms (created via REST but no socket ever connected). unref so it never
-// keeps the process alive on its own.
-setInterval(() => manager.sweepEmpty(60_000), 30_000).unref();
+// Periodically reclaim empty rooms and long-disconnected players. The 90s grace lets a refresh or
+// brief network drop reconnect without losing the room or a player's lore/ink. unref so the timer
+// never keeps the process alive on its own.
+setInterval(() => manager.sweep(90_000), 30_000).unref();
 
 try {
   await app.listen({ port: config.port, host: config.host });

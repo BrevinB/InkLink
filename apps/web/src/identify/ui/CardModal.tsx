@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { cardById, imageUrl } from '@inklink/card-data';
 import type { UseIdentify } from '../useIdentify.js';
 import { CardThumb } from './CardThumb.js';
@@ -14,6 +15,16 @@ const SOURCE_LABEL: Record<string, string> = {
  *  search fallback when recognition is unsure. */
 export function CardModal({ id }: { id: UseIdentify }) {
   const { status, result, error, index, isOpen, clear, selectAlternate, manualSelect } = id;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') clear();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, clear]);
+
   if (!isOpen) return null;
 
   const card = result ? cardById(result.cardId) : undefined;

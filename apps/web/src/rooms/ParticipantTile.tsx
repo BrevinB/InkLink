@@ -1,5 +1,14 @@
 import { useEffect, useRef } from 'react';
+import { ConnectionQuality } from 'livekit-client';
 import type { ParticipantInfo } from '../lib/useLiveKitRoom.js';
+
+const QUALITY_COLOR: Record<string, string> = {
+  [ConnectionQuality.Excellent]: 'bg-emerald-400',
+  [ConnectionQuality.Good]: 'bg-emerald-400',
+  [ConnectionQuality.Poor]: 'bg-amber-400',
+  [ConnectionQuality.Lost]: 'bg-red-500',
+  [ConnectionQuality.Unknown]: 'bg-ink-700',
+};
 
 interface Props {
   info: ParticipantInfo;
@@ -82,6 +91,10 @@ export function ParticipantTile({
           {displayName}
           {info.isLocal && <span className="ml-1 text-ink-300/60">(you)</span>}
         </span>
+        <span
+          className={`h-2 w-2 shrink-0 rounded-full ${QUALITY_COLOR[info.quality] ?? 'bg-ink-700'}`}
+          title={`connection: ${info.quality}`}
+        />
         {lore !== undefined && (
           <span className="ml-auto flex items-center gap-1 text-sm font-semibold text-lore">
             {lore}

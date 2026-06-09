@@ -13,6 +13,7 @@ import { useIdentify } from '../identify/useIdentify.js';
 import { CardModal } from '../identify/ui/CardModal.js';
 import { HistoryRail } from '../identify/ui/HistoryRail.js';
 import { GameAidsPanel } from '../gameaids/GameAidsPanel.js';
+import { SetupHelper, SETUP_SEEN_KEY } from './SetupHelper.js';
 
 export function RoomView() {
   const { roomId = '' } = useParams();
@@ -23,6 +24,12 @@ export function RoomView() {
   const [joined, setJoined] = useState(false);
   const [lk, setLk] = useState<LiveKitConnectOptions | null>(null);
   const [showCounters, setShowCounters] = useState(true);
+  const [showSetup, setShowSetup] = useState(() => localStorage.getItem(SETUP_SEEN_KEY) !== '1');
+
+  function closeSetup() {
+    localStorage.setItem(SETUP_SEEN_KEY, '1');
+    setShowSetup(false);
+  }
 
   const conn = joined ? { roomId, identity, name } : null;
   const { roomState, connected, send } = useRoomState(conn);
@@ -117,6 +124,13 @@ export function RoomView() {
             Counters
           </button>
           <button
+            onClick={() => setShowSetup(true)}
+            title="Camera setup tips"
+            className="rounded-md bg-ink-800 px-3 py-1 text-sm text-ink-300/70 ring-1 ring-ink-700 hover:bg-ink-700"
+          >
+            Tips
+          </button>
+          <button
             onClick={() => navigate('/')}
             className="rounded-md bg-red-900/60 px-3 py-1 text-sm text-red-200 ring-1 ring-red-800/60 hover:bg-red-900"
           >
@@ -159,6 +173,7 @@ export function RoomView() {
 
       <HistoryRail history={identifier.history} onPick={identifier.manualSelect} />
       <CardModal id={identifier} />
+      <SetupHelper open={showSetup} onClose={closeSetup} />
       <Disclaimer />
     </div>
   );
