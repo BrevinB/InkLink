@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { imageUrl, cardById } from '@inklink/card-data';
 
 interface Props {
@@ -11,14 +12,21 @@ interface Props {
 export function CardThumb({ cardId, onClick, label, className }: Props) {
   const card = cardById(cardId);
   const url = imageUrl(cardId);
+  const [error, setError] = useState(false);
   return (
     <button
       onClick={onClick}
       title={card?.name}
       className={`group relative shrink-0 overflow-hidden rounded-lg ring-1 ring-ink-700/60 transition hover:ring-ink-500 ${className ?? ''}`}
     >
-      {url ? (
-        <img src={url} alt={card?.name ?? cardId} loading="lazy" className="h-full w-full object-cover" />
+      {url && !error ? (
+        <img
+          src={url}
+          alt={card?.name ?? cardId}
+          loading="lazy"
+          onError={() => setError(true)}
+          className="h-full w-full object-cover"
+        />
       ) : (
         <div className="grid h-full w-full place-items-center bg-ink-800 p-1 text-center text-[10px] text-ink-300/60">
           {card?.name ?? cardId}

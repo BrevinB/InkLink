@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { cardById, imageUrl } from '@inklink/card-data';
 import type { UseIdentify } from '../useIdentify.js';
 import { CardThumb } from './CardThumb.js';
@@ -15,6 +15,9 @@ const SOURCE_LABEL: Record<string, string> = {
  *  search fallback when recognition is unsure. */
 export function CardModal({ id }: { id: UseIdentify }) {
   const { status, result, error, index, isOpen, clear, selectAlternate, manualSelect } = id;
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => setImgError(false), [result?.cardId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -58,11 +61,18 @@ export function CardModal({ id }: { id: UseIdentify }) {
 
         {status === 'done' && result && (
           <div className="space-y-3">
-            <img
-              src={imageUrl(result.cardId) ?? ''}
-              alt={result.name}
-              className="mx-auto max-h-[60vh] rounded-xl"
-            />
+            {imgError ? (
+              <div className="mx-auto grid h-64 place-items-center rounded-xl bg-ink-800 px-4 text-center text-ink-300/60">
+                Image unavailable — {result.name}
+              </div>
+            ) : (
+              <img
+                src={imageUrl(result.cardId) ?? ''}
+                alt={result.name}
+                onError={() => setImgError(true)}
+                className="mx-auto max-h-[60vh] rounded-xl"
+              />
+            )}
             <div className="flex items-center justify-between text-sm">
               <span className="text-ink-300/60">{SOURCE_LABEL[result.source ?? 'phash']}</span>
               <span className={lowConfidence ? 'text-amber-400' : 'text-emerald-400'}>
