@@ -18,7 +18,8 @@ Face-cam PiP (Phase 4 optional) deferred — not core to the play loop.
 
 InkLink is **functionally complete through hosting**. Phases 0–4 + deploy configs are built,
 tested, and committed. Every commit kept `npm run typecheck`, `npm test` (37 tests), and the web +
-server builds green.
+server builds green. **Three rounds of adversarial multi-agent review** (Phase 1, Phase 2, and a
+final holistic pass) ran; all confirmed findings are fixed, working tree clean.
 
 What works (verified by tests + live local integration here):
 - Catalog + pHash index (2,908 cards; pHash hits 10/10 top-1 on real cards).
