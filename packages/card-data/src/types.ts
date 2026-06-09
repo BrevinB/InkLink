@@ -45,7 +45,10 @@ export interface CardSet {
   releaseOrder: number;
   promo: boolean;
   hasLocalImages: boolean;
+  /** Number of records in our catalog for this set (includes variants). */
   cardCount: number;
+  /** Printed base-set total on the collector line (e.g. "/204"); null for some sets. */
+  printedTotal: number | null;
 }
 
 export interface CardImageEntry {

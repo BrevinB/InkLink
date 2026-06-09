@@ -6,7 +6,10 @@ interface Props {
   displayName: string;
   isActiveTurn: boolean;
   lore: number | undefined;
+  /** Focus-layout thumbnail click (select as the big feed). */
   onClick?: () => void;
+  /** Click-to-identify: fires with the tile's <video> and the click point. */
+  onIdentify?: (video: HTMLVideoElement, clientX: number, clientY: number) => void;
 }
 
 /**
@@ -14,7 +17,14 @@ interface Props {
  * via ref for Phase 2 (click-to-identify grabs frames from it). `muted` on local avoids hearing
  * your own audio; remote audio is rendered separately by the LiveKit hook.
  */
-export function ParticipantTile({ info, displayName, isActiveTurn, lore, onClick }: Props) {
+export function ParticipantTile({
+  info,
+  displayName,
+  isActiveTurn,
+  lore,
+  onClick,
+  onIdentify,
+}: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -28,15 +38,26 @@ export function ParticipantTile({ info, displayName, isActiveTurn, lore, onClick
   }, [info.videoTrack]);
 
   const hasVideo = !!info.videoTrack && !info.videoMuted;
+  const canIdentify = !!onIdentify && hasVideo;
+
+  function handleClick(e: React.MouseEvent) {
+    if (canIdentify && videoRef.current) onIdentify!(videoRef.current, e.clientX, e.clientY);
+    else onClick?.();
+  }
 
   return (
     <div
-      onClick={onClick}
+      onClick={handleClick}
       className={`group relative h-full w-full overflow-hidden rounded-xl bg-ink-900 ring-1 ${
         isActiveTurn ? 'ring-2 ring-lore' : 'ring-ink-700/60'
-      } ${onClick ? 'cursor-pointer' : ''}`}
+      } ${onClick || canIdentify ? 'cursor-pointer' : ''} ${canIdentify ? 'hover:ring-ink-500' : ''}`}
       data-identity={info.identity}
     >
+      {canIdentify && (
+        <div className="pointer-events-none absolute right-2 top-2 z-10 rounded-md bg-ink-950/70 px-2 py-1 text-[11px] text-ink-300/80 opacity-0 transition group-hover:opacity-100">
+          click a card to identify
+        </div>
+      )}
       <video
         ref={videoRef}
         autoPlay

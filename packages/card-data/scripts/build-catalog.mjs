@@ -46,6 +46,16 @@ const SETS = [
   { slug: 'wilds_unknown',              name: 'Wilds Unknown',              code: 'WU',  setNumber: 12, release: 19, images: false, imgCodes: [] },
 ];
 
+// Printed base-set total shown on the collector line (e.g. "47/204"). From the legacy sets.json
+// metadata (official base size), used only as a fuzzy fallback for collector-number matching.
+const PRINTED_TOTAL = {
+  the_first_chapter: 204, promo_set_1: 42, rise_of_the_floodborn: 204, into_the_inklands: 204,
+  ursulas_return: 204, challenge_promo: 9, shimmering_skies: 204, promo_set_2: 34,
+  d23_collection: 6, azurite_sea: 204, epcot_festival_of_the_arts: 3, fabled: 204,
+  archazias_island: 204, promo_set_3: 48, reign_of_jafar: 204, whispers_in_the_well: 204,
+  lorcana_challenge_year_3: 14, winterspell: 184, wilds_unknown: 204,
+};
+
 const pad3 = (n) => String(n).padStart(3, '0');
 
 // Build a lowercased-filename -> real-filename map for a set's image dir (filesystem ground
@@ -175,6 +185,7 @@ function main() {
       promo: !!set.promo,
       hasLocalImages: !!set.images,
       cardCount: setCount,
+      printedTotal: PRINTED_TOTAL[set.slug] ?? null,
     });
   }
 

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-06-09T04:27:10.552Z",
+  "generatedAt": "2026-06-09T05:21:52.174Z",
   "count": 19,
   "sets": [
     {
@@ -10,7 +10,8 @@
       "releaseOrder": 1,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 216
+      "cardCount": 216,
+      "printedTotal": 204
     },
     {
       "id": "promo_set_1",
@@ -20,7 +21,8 @@
       "releaseOrder": 2,
       "promo": true,
       "hasLocalImages": true,
-      "cardCount": 41
+      "cardCount": 41,
+      "printedTotal": 42
     },
     {
       "id": "rise_of_the_floodborn",
@@ -30,7 +32,8 @@
       "releaseOrder": 3,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 216
+      "cardCount": 216,
+      "printedTotal": 204
     },
     {
       "id": "into_the_inklands",
@@ -40,7 +43,8 @@
       "releaseOrder": 4,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 226
+      "cardCount": 226,
+      "printedTotal": 204
     },
     {
       "id": "ursulas_return",
@@ -50,7 +54,8 @@
       "releaseOrder": 5,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 225
+      "cardCount": 225,
+      "printedTotal": 204
     },
     {
       "id": "challenge_promo",
@@ -60,7 +65,8 @@
       "releaseOrder": 6,
       "promo": true,
       "hasLocalImages": true,
-      "cardCount": 9
+      "cardCount": 9,
+      "printedTotal": 9
     },
     {
       "id": "shimmering_skies",
@@ -70,7 +76,8 @@
       "releaseOrder": 7,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 223
+      "cardCount": 223,
+      "printedTotal": 204
     },
     {
       "id": "promo_set_2",
@@ -80,7 +87,8 @@
       "releaseOrder": 8,
       "promo": true,
       "hasLocalImages": true,
-      "cardCount": 38
+      "cardCount": 38,
+      "printedTotal": 34
     },
     {
       "id": "d23_collection",
@@ -90,7 +98,8 @@
       "releaseOrder": 9,
       "promo": true,
       "hasLocalImages": true,
-      "cardCount": 9
+      "cardCount": 9,
+      "printedTotal": 6
     },
     {
       "id": "azurite_sea",
@@ -100,7 +109,8 @@
       "releaseOrder": 10,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 222
+      "cardCount": 222,
+      "printedTotal": 204
     },
     {
       "id": "epcot_festival_of_the_arts",
@@ -110,7 +120,8 @@
       "releaseOrder": 11,
       "promo": true,
       "hasLocalImages": false,
-      "cardCount": 3
+      "cardCount": 3,
+      "printedTotal": 3
     },
     {
       "id": "fabled",
@@ -120,7 +131,8 @@
       "releaseOrder": 12,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 243
+      "cardCount": 243,
+      "printedTotal": 204
     },
     {
       "id": "archazias_island",
@@ -130,7 +142,8 @@
       "releaseOrder": 13,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 222
+      "cardCount": 222,
+      "printedTotal": 204
     },
     {
       "id": "promo_set_3",
@@ -140,7 +153,8 @@
       "releaseOrder": 14,
       "promo": true,
       "hasLocalImages": false,
-      "cardCount": 48
+      "cardCount": 48,
+      "printedTotal": 48
     },
     {
       "id": "reign_of_jafar",
@@ -150,7 +164,8 @@
       "releaseOrder": 15,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 227
+      "cardCount": 227,
+      "printedTotal": 204
     },
     {
       "id": "whispers_in_the_well",
@@ -160,7 +175,8 @@
       "releaseOrder": 16,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 242
+      "cardCount": 242,
+      "printedTotal": 204
     },
     {
       "id": "lorcana_challenge_year_3",
@@ -170,7 +186,8 @@
       "releaseOrder": 17,
       "promo": true,
       "hasLocalImages": false,
-      "cardCount": 14
+      "cardCount": 14,
+      "printedTotal": 14
     },
     {
       "id": "winterspell",
@@ -180,7 +197,8 @@
       "releaseOrder": 18,
       "promo": false,
       "hasLocalImages": false,
-      "cardCount": 242
+      "cardCount": 242,
+      "printedTotal": 184
     },
     {
       "id": "wilds_unknown",
@@ -190,7 +208,8 @@
       "releaseOrder": 19,
       "promo": false,
       "hasLocalImages": false,
-      "cardCount": 242
+      "cardCount": 242,
+      "printedTotal": 204
     }
   ]
 }

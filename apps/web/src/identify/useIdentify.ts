@@ -1,0 +1,136 @@
+// React hook tying a click to the identify pipeline, plus history and manual/alternate selection.
+// Lazily loads the catalog (1.5MB) and warms OpenCV/Tesseract on first use so the landing page
+// stays light.
+import { useCallback, useRef, useState } from 'react';
+import type { IdentifyResult } from '@inklink/shared';
+import { cards, sets, imageUrl } from '@inklink/card-data';
+import { buildCatalogIndex, type CatalogIndex } from './catalogIndex.js';
+import { identifyAt } from './pipeline.js';
+import { warmCv } from './opencv.js';
+import { warmOcr } from './ocr.js';
+
+export type IdentifyStatus = 'idle' | 'loading' | 'working' | 'done' | 'failed';
+
+const HISTORY_MAX = 12;
+
+function resultForCard(
+  index: CatalogIndex,
+  cardId: string,
+  source: IdentifyResult['source'],
+  confidence = 1,
+): IdentifyResult | null {
+  const card = index.byId.get(cardId);
+  if (!card) return null;
+  return {
+    cardId: card.id,
+    name: card.name,
+    confidence,
+    imageUrl: imageUrl(card.id) ?? card.remoteImageUrl ?? '',
+    alternates: [],
+    source,
+  };
+}
+
+export interface UseIdentify {
+  status: IdentifyStatus;
+  result: IdentifyResult | null;
+  error: string | null;
+  history: IdentifyResult[];
+  isOpen: boolean;
+  index: CatalogIndex | null;
+  identify: (video: HTMLVideoElement, clientX: number, clientY: number) => Promise<void>;
+  selectAlternate: (cardId: string) => void;
+  manualSelect: (cardId: string) => void;
+  clear: () => void;
+}
+
+export function useIdentify(): UseIdentify {
+  const [status, setStatus] = useState<IdentifyStatus>('idle');
+  const [result, setResult] = useState<IdentifyResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<IdentifyResult[]>([]);
+  const [isOpen, setOpen] = useState(false);
+  const [index, setIndex] = useState<CatalogIndex | null>(null);
+  const indexRef = useRef<CatalogIndex | null>(null);
+  const busyRef = useRef(false);
+
+  const ensureIndex = useCallback(async (): Promise<CatalogIndex> => {
+    if (indexRef.current) return indexRef.current;
+    setStatus('loading');
+    warmCv();
+    warmOcr();
+    const built = buildCatalogIndex(cards, sets);
+    indexRef.current = built;
+    setIndex(built);
+    return built;
+  }, []);
+
+  const pushHistory = useCallback((r: IdentifyResult) => {
+    setHistory((prev) => [r, ...prev.filter((h) => h.cardId !== r.cardId)].slice(0, HISTORY_MAX));
+  }, []);
+
+  const identify = useCallback(
+    async (video: HTMLVideoElement, clientX: number, clientY: number) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
+      setOpen(true);
+      setError(null);
+      try {
+        const idx = await ensureIndex();
+        setStatus('working');
+        const r = await identifyAt(video, clientX, clientY, idx);
+        if (r) {
+          setResult(r);
+          setStatus('done');
+          pushHistory(r);
+        } else {
+          setResult(null);
+          setStatus('failed');
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'identify failed');
+        setStatus('failed');
+      } finally {
+        busyRef.current = false;
+      }
+    },
+    [ensureIndex, pushHistory],
+  );
+
+  const pick = useCallback(
+    (cardId: string, source: IdentifyResult['source']) => {
+      const idx = indexRef.current;
+      if (!idx) return;
+      const r = resultForCard(idx, cardId, source);
+      if (r) {
+        setResult(r);
+        setStatus('done');
+        setOpen(true);
+        pushHistory(r);
+      }
+    },
+    [pushHistory],
+  );
+
+  const selectAlternate = useCallback((cardId: string) => pick(cardId, 'phash'), [pick]);
+  const manualSelect = useCallback((cardId: string) => pick(cardId, 'manual'), [pick]);
+  const clear = useCallback(() => {
+    setOpen(false);
+    setResult(null);
+    setStatus('idle');
+    setError(null);
+  }, []);
+
+  return {
+    status,
+    result,
+    error,
+    history,
+    isOpen,
+    index,
+    identify,
+    selectAlternate,
+    manualSelect,
+    clear,
+  };
+}

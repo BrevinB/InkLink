@@ -9,6 +9,9 @@ import { type LiveKitConnectOptions, useLiveKitRoom } from '../lib/useLiveKitRoo
 import { useRoomState } from '../lib/useRoomState.js';
 import { JoinForm } from './JoinForm.js';
 import { VideoGrid, type Seat } from './VideoGrid.js';
+import { useIdentify } from '../identify/useIdentify.js';
+import { CardModal } from '../identify/ui/CardModal.js';
+import { HistoryRail } from '../identify/ui/HistoryRail.js';
 
 export function RoomView() {
   const { roomId = '' } = useParams();
@@ -22,6 +25,7 @@ export function RoomView() {
   const conn = joined ? { roomId, identity, name } : null;
   const { roomState, connected, send } = useRoomState(conn);
   const { participants, state, error, micEnabled, toggleMic } = useLiveKitRoom(lk);
+  const identifier = useIdentify();
 
   async function handleJoin(playerName: string, deviceId: string | undefined) {
     setStoredName(playerName);
@@ -138,10 +142,17 @@ export function RoomView() {
         ) : connecting && seats.length === 0 ? (
           <div className="grid h-full place-items-center text-ink-300/50">Connecting to the table…</div>
         ) : (
-          <VideoGrid seats={seats} layout={layout} activePlayerId={activePlayerId} />
+          <VideoGrid
+            seats={seats}
+            layout={layout}
+            activePlayerId={activePlayerId}
+            onIdentify={(video, x, y) => identifier.identify(video, x, y)}
+          />
         )}
       </main>
 
+      <HistoryRail history={identifier.history} onPick={identifier.manualSelect} />
+      <CardModal id={identifier} />
       <Disclaimer />
     </div>
   );
