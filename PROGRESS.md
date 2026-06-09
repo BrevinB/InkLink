@@ -7,8 +7,8 @@ Live tracker for the autonomous build. Each phase commits independently so progr
 | 0 | Scaffold + card-data catalog + pHash index | ✅ done | fbd9558 |
 | 1 | Video rooms (LiveKit) + synced room state | ✅ done | 2bdd153 |
 | 2 | Click-to-identify (OpenCV.js + pHash + Tesseract OCR) | ✅ done | (pending) |
-| 3 | Game aids (lore/turn/ink counters, synced) | 🛠️ in progress | — |
-| 4 | Polish & resilience (PiP, reconnection, quality, a11y, mobile) | ⬜ | — |
+| 3 | Game aids (lore/turn/ink counters, synced) | ✅ done | (pending) |
+| 4 | Polish & resilience (PiP, reconnection, quality, a11y, mobile) | 🛠️ in progress | — |
 | Host | Deploy configs (Docker, fly.toml, vercel/netlify, env docs) | ⬜ | — |
 | 5 | Optional stretch (spectator, deck import, zoom region) | ⬜ (if budget) | — |
 

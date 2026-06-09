@@ -12,6 +12,7 @@ import { VideoGrid, type Seat } from './VideoGrid.js';
 import { useIdentify } from '../identify/useIdentify.js';
 import { CardModal } from '../identify/ui/CardModal.js';
 import { HistoryRail } from '../identify/ui/HistoryRail.js';
+import { GameAidsPanel } from '../gameaids/GameAidsPanel.js';
 
 export function RoomView() {
   const { roomId = '' } = useParams();
@@ -21,6 +22,7 @@ export function RoomView() {
   const [name, setName] = useState(getStoredName());
   const [joined, setJoined] = useState(false);
   const [lk, setLk] = useState<LiveKitConnectOptions | null>(null);
+  const [showCounters, setShowCounters] = useState(true);
 
   const conn = joined ? { roomId, identity, name } : null;
   const { roomState, connected, send } = useRoomState(conn);
@@ -56,12 +58,6 @@ export function RoomView() {
 
   function setLayout(next: RoomLayout) {
     send({ type: 'setLayout', layout: next });
-  }
-  function passTurn() {
-    if (players.length === 0) return;
-    const idx = players.findIndex((p) => p.id === activePlayerId);
-    const next = players[(idx + 1) % players.length]!;
-    send({ type: 'setTurn', activePlayerId: next.id, turnNumber: (roomState?.turn.turnNumber ?? 0) + 1 });
   }
   async function copyLink() {
     try {
@@ -113,10 +109,12 @@ export function RoomView() {
             {micEnabled ? 'Mic on' : 'Mic off'}
           </button>
           <button
-            onClick={passTurn}
-            className="rounded-md bg-ink-800 px-3 py-1 text-sm text-ink-300/80 ring-1 ring-ink-700 hover:bg-ink-700"
+            onClick={() => setShowCounters((v) => !v)}
+            className={`rounded-md px-3 py-1 text-sm ring-1 ring-ink-700 ${
+              showCounters ? 'bg-ink-500 text-white' : 'bg-ink-800 text-ink-300/70 hover:bg-ink-700'
+            }`}
           >
-            Pass turn →
+            Counters
           </button>
           <button
             onClick={() => navigate('/')}
@@ -127,6 +125,7 @@ export function RoomView() {
         </div>
       </header>
 
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <main className="min-h-0 flex-1 p-3">
         {error && state === ConnectionState.Disconnected ? (
           <div className="grid h-full place-items-center px-6 text-center">
@@ -150,6 +149,13 @@ export function RoomView() {
           />
         )}
       </main>
+
+        {showCounters && roomState && (
+          <aside className="max-h-[45vh] shrink-0 overflow-y-auto border-t border-ink-800 md:max-h-none md:w-80 md:border-l md:border-t-0">
+            <GameAidsPanel roomState={roomState} send={send} localIdentity={identity} />
+          </aside>
+        )}
+      </div>
 
       <HistoryRail history={identifier.history} onPick={identifier.manualSelect} />
       <CardModal id={identifier} />

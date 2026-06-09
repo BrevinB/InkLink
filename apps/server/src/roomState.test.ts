@@ -45,6 +45,26 @@ describe('roomState reducers', () => {
     expect(s.layout).toBe('focus');
   });
 
+  it('adjustLore / adjustInk apply clamped deltas', () => {
+    let s = addPlayer(createRoomState('r1'), 'a', 'Ann');
+    s = applyMessage(s, { type: 'adjustLore', playerId: 'a', delta: 3 }, 'a');
+    s = applyMessage(s, { type: 'adjustLore', playerId: 'a', delta: 2 }, 'a');
+    expect(s.players[0]!.lore).toBe(5);
+    s = applyMessage(s, { type: 'adjustLore', playerId: 'a', delta: -10 }, 'a');
+    expect(s.players[0]!.lore).toBe(0); // clamped at 0
+    s = applyMessage(s, { type: 'adjustInk', playerId: 'a', delta: 2 }, 'a');
+    expect(s.players[0]!.inkAvailable).toBe(2);
+  });
+
+  it('nextTurn advances to the next player and increments the turn number', () => {
+    let s = addPlayer(addPlayer(createRoomState('r1'), 'a', 'Ann'), 'b', 'Bob');
+    expect(s.turn.activePlayerId).toBe('a');
+    s = applyMessage(s, { type: 'nextTurn' }, 'a');
+    expect(s.turn).toEqual({ activePlayerId: 'b', turnNumber: 1 });
+    s = applyMessage(s, { type: 'nextTurn' }, 'b');
+    expect(s.turn).toEqual({ activePlayerId: 'a', turnNumber: 2 }); // wraps around
+  });
+
   it('resetGame zeroes counters and resets the turn', () => {
     let s = addPlayer(addPlayer(createRoomState('r1'), 'a', 'Ann'), 'b', 'Bob');
     s = applyMessage(s, { type: 'setLore', playerId: 'a', lore: 20 }, 'a');

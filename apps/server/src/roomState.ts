@@ -6,7 +6,11 @@ import {
   type PlayerSlot,
   type ClientMessage,
   MAX_PLAYERS,
+  LORE_MAX,
+  INK_MAX,
 } from '@inklink/shared';
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function createRoomState(roomId: string): RoomState {
   return { roomId, players: [], turn: { activePlayerId: '', turnNumber: 0 }, layout: 'grid' };
@@ -58,18 +62,40 @@ export function applyMessage(
       return {
         ...state,
         players: state.players.map((p) =>
-          p.id === msg.playerId ? { ...p, lore: msg.lore } : p,
+          p.id === msg.playerId ? { ...p, lore: clamp(msg.lore, 0, LORE_MAX) } : p,
+        ),
+      };
+    case 'adjustLore':
+      return {
+        ...state,
+        players: state.players.map((p) =>
+          p.id === msg.playerId ? { ...p, lore: clamp(p.lore + msg.delta, 0, LORE_MAX) } : p,
         ),
       };
     case 'setInk':
       return {
         ...state,
         players: state.players.map((p) =>
-          p.id === msg.playerId ? { ...p, inkAvailable: msg.inkAvailable } : p,
+          p.id === msg.playerId ? { ...p, inkAvailable: clamp(msg.inkAvailable, 0, INK_MAX) } : p,
+        ),
+      };
+    case 'adjustInk':
+      return {
+        ...state,
+        players: state.players.map((p) =>
+          p.id === msg.playerId
+            ? { ...p, inkAvailable: clamp(p.inkAvailable + msg.delta, 0, INK_MAX) }
+            : p,
         ),
       };
     case 'setTurn':
       return { ...state, turn: { activePlayerId: msg.activePlayerId, turnNumber: msg.turnNumber } };
+    case 'nextTurn': {
+      if (state.players.length === 0) return state;
+      const idx = state.players.findIndex((p) => p.id === state.turn.activePlayerId);
+      const next = state.players[(idx + 1) % state.players.length]!;
+      return { ...state, turn: { activePlayerId: next.id, turnNumber: state.turn.turnNumber + 1 } };
+    }
     case 'setLayout':
       return { ...state, layout: msg.layout };
     case 'resetGame':
