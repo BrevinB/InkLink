@@ -88,47 +88,48 @@ export async function localizeAndFlatten(frame: GrabbedFrame): Promise<HTMLCanva
 
     for (let i = 0; i < contours.size(); i++) {
       const c = contours.get(i);
-      const peri = cv.arcLength(c, true);
       const approx = new cv.Mat();
-      cv.approxPolyDP(c, approx, 0.02 * peri, true);
-      if (approx.rows === 4 && cv.isContourConvex(approx)) {
-        const area = cv.contourArea(approx);
-        if (area > imgArea * 0.01) {
-          const pts: Pt[] = [];
-          for (let r = 0; r < 4; r++) pts.push({ x: approx.intAt(r, 0), y: approx.intAt(r, 1) });
-          const [tl, tr, br, bl] = orderCorners(pts);
-          const w = (sideLen(tl, tr) + sideLen(bl, br)) / 2;
-          const h = (sideLen(tl, bl) + sideLen(tr, br)) / 2;
-          const aspect = w / h;
-          // accept portrait-ish card aspect with skew tolerance; pick tightest quad over the click
-          if (aspect > 0.45 && aspect < 0.95 && pointInQuad(frame.x, frame.y, pts) && area < bestArea) {
-            best = [tl, tr, br, bl];
-            bestArea = area;
+      try {
+        const peri = cv.arcLength(c, true);
+        cv.approxPolyDP(c, approx, 0.02 * peri, true);
+        if (approx.rows === 4 && cv.isContourConvex(approx)) {
+          const area = cv.contourArea(approx);
+          if (area > imgArea * 0.01) {
+            const pts: Pt[] = [];
+            for (let r = 0; r < 4; r++) pts.push({ x: approx.intAt(r, 0), y: approx.intAt(r, 1) });
+            const [tl, tr, br, bl] = orderCorners(pts);
+            const w = (sideLen(tl, tr) + sideLen(bl, br)) / 2;
+            const h = (sideLen(tl, bl) + sideLen(tr, br)) / 2;
+            const aspect = w / h;
+            // accept portrait-ish card aspect with skew tolerance; pick tightest quad over the click
+            if (aspect > 0.45 && aspect < 0.95 && pointInQuad(frame.x, frame.y, pts) && area < bestArea) {
+              best = [tl, tr, br, bl];
+              bestArea = area;
+            }
           }
         }
+      } finally {
+        approx.delete();
+        c.delete();
       }
-      approx.delete();
-      c.delete();
     }
 
     if (!best) return null;
 
     const [tl, tr, br, bl] = best;
+    // Route all warp Mats through the cleanup array so an exception in getPerspectiveTransform/
+    // warpPerspective/imshow can't leak wasm heap.
     const srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y]);
     const dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, FLAT_W, 0, FLAT_W, FLAT_H, 0, FLAT_H]);
     const M = cv.getPerspectiveTransform(srcTri, dstTri);
     const dst = new cv.Mat();
+    mats.push(srcTri, dstTri, M, dst);
     cv.warpPerspective(src, dst, M, new cv.Size(FLAT_W, FLAT_H));
 
     const out = document.createElement('canvas');
     out.width = FLAT_W;
     out.height = FLAT_H;
     cv.imshow(out, dst);
-
-    srcTri.delete();
-    dstTri.delete();
-    M.delete();
-    dst.delete();
     return out;
   } catch {
     return null;
