@@ -18,8 +18,11 @@ up a high-res image** — no more holding cards up to the cam.
 | 4 | Polish & resilience | ✅ done |
 | Host | Deploy configs (see `DEPLOY.md`) | ✅ ready |
 
-See `ProjectPlan.txt` for the full plan, `docs/DECISIONS.md` for architecture calls,
-`docs/DATA-NOTES.md` for the legacy-data reality, and `RECOGNITION.md` for the identify pipeline.
+**New here? Start with [`TESTING.md`](TESTING.md)** — how to run it and test every feature.
+
+See `ProjectPlan.txt` for the full plan, `DEPLOY.md` to ship it, `docs/DECISIONS.md` for
+architecture calls, `docs/DATA-NOTES.md` for the legacy-data reality, and `RECOGNITION.md` for the
+identify pipeline.
 
 ## Develop
 
