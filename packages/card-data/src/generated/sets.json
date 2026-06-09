@@ -1,0 +1,196 @@
+{
+  "generatedAt": "2026-06-09T04:27:10.552Z",
+  "count": 19,
+  "sets": [
+    {
+      "id": "the_first_chapter",
+      "name": "The First Chapter",
+      "code": "TFC",
+      "setNumber": 1,
+      "releaseOrder": 1,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 216
+    },
+    {
+      "id": "promo_set_1",
+      "name": "Promo Set 1",
+      "code": "P1",
+      "setNumber": null,
+      "releaseOrder": 2,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 41
+    },
+    {
+      "id": "rise_of_the_floodborn",
+      "name": "Rise of the Floodborn",
+      "code": "ROF",
+      "setNumber": 2,
+      "releaseOrder": 3,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 216
+    },
+    {
+      "id": "into_the_inklands",
+      "name": "Into the Inklands",
+      "code": "ITI",
+      "setNumber": 3,
+      "releaseOrder": 4,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 226
+    },
+    {
+      "id": "ursulas_return",
+      "name": "Ursula's Return",
+      "code": "TUR",
+      "setNumber": 4,
+      "releaseOrder": 5,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 225
+    },
+    {
+      "id": "challenge_promo",
+      "name": "Challenge Promo",
+      "code": "CP",
+      "setNumber": null,
+      "releaseOrder": 6,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 9
+    },
+    {
+      "id": "shimmering_skies",
+      "name": "Shimmering Skies",
+      "code": "SSK",
+      "setNumber": 5,
+      "releaseOrder": 7,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 223
+    },
+    {
+      "id": "promo_set_2",
+      "name": "Promo Set 2",
+      "code": "P2",
+      "setNumber": null,
+      "releaseOrder": 8,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 38
+    },
+    {
+      "id": "d23_collection",
+      "name": "D23 Collection",
+      "code": "D23",
+      "setNumber": null,
+      "releaseOrder": 9,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 9
+    },
+    {
+      "id": "azurite_sea",
+      "name": "Azurite Sea",
+      "code": "AZS",
+      "setNumber": 6,
+      "releaseOrder": 10,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 222
+    },
+    {
+      "id": "epcot_festival_of_the_arts",
+      "name": "EPCOT Festival of the Arts",
+      "code": "EFA",
+      "setNumber": null,
+      "releaseOrder": 11,
+      "promo": true,
+      "hasLocalImages": false,
+      "cardCount": 3
+    },
+    {
+      "id": "fabled",
+      "name": "Fabled",
+      "code": "FAB",
+      "setNumber": 9,
+      "releaseOrder": 12,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 243
+    },
+    {
+      "id": "archazias_island",
+      "name": "Archazia's Island",
+      "code": "ARI",
+      "setNumber": 7,
+      "releaseOrder": 13,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 222
+    },
+    {
+      "id": "promo_set_3",
+      "name": "Promo Set 3",
+      "code": "P3",
+      "setNumber": null,
+      "releaseOrder": 14,
+      "promo": true,
+      "hasLocalImages": false,
+      "cardCount": 48
+    },
+    {
+      "id": "reign_of_jafar",
+      "name": "Reign of Jafar",
+      "code": "ROJ",
+      "setNumber": 8,
+      "releaseOrder": 15,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 227
+    },
+    {
+      "id": "whispers_in_the_well",
+      "name": "Whispers in the Well",
+      "code": "WIW",
+      "setNumber": 10,
+      "releaseOrder": 16,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 242
+    },
+    {
+      "id": "lorcana_challenge_year_3",
+      "name": "Lorcana Challenge Year 3",
+      "code": "C2",
+      "setNumber": null,
+      "releaseOrder": 17,
+      "promo": true,
+      "hasLocalImages": false,
+      "cardCount": 14
+    },
+    {
+      "id": "winterspell",
+      "name": "Winterspell",
+      "code": "WIN",
+      "setNumber": 11,
+      "releaseOrder": 18,
+      "promo": false,
+      "hasLocalImages": false,
+      "cardCount": 242
+    },
+    {
+      "id": "wilds_unknown",
+      "name": "Wilds Unknown",
+      "code": "WU",
+      "setNumber": 12,
+      "releaseOrder": 19,
+      "promo": false,
+      "hasLocalImages": false,
+      "cardCount": 242
+    }
+  ]
+}

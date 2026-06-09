@@ -1,0 +1,11 @@
+{
+  "name": "@inklink/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts"
+  },
+  "comment": "Phase 1 fleshes this out (rooms, ws, LiveKit tokens). Phase 0 = placeholder."
+}

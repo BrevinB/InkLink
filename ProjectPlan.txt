@@ -1,0 +1,202 @@
+# Build Plan: "InkLink" — Remote Lorcana Play (Claude Code)
+
+> A SpellTable-style web app for playing **physical** Disney Lorcana cards remotely.
+> Players point an overhead camera at their playmat, see each other's feeds, and
+> **click any card in any feed to pop up a high-res image** — no more "hold it up to the cam."
+>
+> This plan is written to be executed by Claude Code, phase by phase. Each phase is
+> independently shippable and testable. Work one phase at a time; commit at the end of each.
+
+---
+
+## 0. Context Claude Code should load first
+
+- **Existing assets (provided by me, the developer of *Ink Well Keeper*):**
+  - `assets/cards/metadata.json` — full Lorcana card catalog (name, set, number, ink, cost, etc.).
+  - `assets/cards/images/` — high-res card renders, keyed by a stable card ID.
+  - **Recognition logic** — My existing scanner (*Ink Well Keeper*) uses **Apple's Vision framework**, which is iOS/macOS-only and **cannot run in a browser**. We will **rebuild the recognition pipeline with web equivalents** (OpenCV.js + pHash/ONNX + Tesseract.js). The *catalog, images, and the conceptual pipeline* (detect → flatten → match → OCR fallback) carry over; the Vision API calls and any Vision-tuned thresholds do not. See `RECOGNITION.md` (Phase 2).
+- **Constraints:** Fan project under Ravensburger's Community Code. **Free, no content gating, clear "not affiliated with Disney/Ravensburger" disclaimer.** Do not add paywalls around card content.
+- **North-star UX:** It should feel like SpellTable but built natively for Lorcana, and the card-identify should be *more reliable* than SpellTable's (which players complain is laggy/error-prone).
+
+---
+
+## 1. Recommended Stack & Key Decisions
+
+| Concern | Choice | Rationale |
+|---|---|---|
+| Client | **React + TypeScript + Vite** | Cross-platform via browser; friends worldwide join by link, any OS. |
+| Styling | **Tailwind** | Fast iteration; theme later. |
+| Real-time video | **WebRTC via LiveKit** (cloud free tier or self-hosted) | SFU scales cleanly to 2–4 player pods; far less pain than hand-rolled mesh. Mesh fallback only if 2-player MVP. |
+| Signaling / room state | **LiveKit data channels** + a thin **Node (Fastify) + WebSocket** service for counters/turn state | Keep state authority server-side and simple. |
+| Card recognition | **Client-side: OpenCV.js (localize + flatten) → pHash match**, with an **ONNX embedding model** as the upgrade path | Apple Vision isn't available on the web, so this is a rebuild. Running in-browser avoids a server round-trip per click. pHash for the easy cases; embedding model if foils/photos need more robustness. |
+| Card data/images | Bundled static assets + small read-only API | Reuse Ink Well Keeper's dataset directly. |
+| Hosting | Vercel/Netlify (web) + Fly.io/Railway (node svc) + LiveKit Cloud | Simple, cheap, free-tier friendly. |
+
+**Decision to confirm before Phase 1:** native (your existing Swift app) vs. web. This plan assumes **web** because "friends across the world on any device, join by link" is the core requirement and SpellTable proves the browser model. Your Swift recognition logic can be ported to TS/WASM or wrapped as a server endpoint — see Phase 2.
+
+---
+
+## 2. Monorepo Layout
+
+```
+inklink/
+├─ CLAUDE.md                  # conventions, commands, do/don't (create in Phase 0)
+├─ package.json               # workspaces
+├─ apps/
+│  ├─ web/                    # React client
+│  │  ├─ src/
+│  │  │  ├─ rooms/            # join/create, video grid, layouts
+│  │  │  ├─ identify/         # click-to-identify pipeline + card modal
+│  │  │  ├─ gameaids/         # lore/turn/ink counters
+│  │  │  └─ lib/              # webrtc, phash, api clients
+│  └─ server/                 # Fastify + ws: rooms, state, token minting
+├─ packages/
+│  ├─ card-data/              # metadata.json + image manifest + types
+│  ├─ phash/                  # hashing + nearest-neighbor index (shared)
+│  └─ shared/                 # zod schemas, shared types
+└─ tools/
+   └─ build-hash-index.ts     # one-time: precompute pHash for every card image
+```
+
+---
+
+## 3. Data Contracts (define in `packages/shared` with zod)
+
+```ts
+// Room state synced to all peers
+type RoomState = {
+  roomId: string;
+  players: PlayerSlot[];          // up to 4
+  turn: { activePlayerId: string; turnNumber: number };
+  layout: 'grid' | 'focus';
+};
+type PlayerSlot = {
+  id: string;
+  name: string;
+  lore: number;                   // 0..20+ (win at 20)
+  inkAvailable: number;           // optional manual tracker
+  videoTrackId?: string;          // overhead cam
+  faceTrackId?: string;           // optional PiP face cam
+};
+
+// Identify request -> result (client-side; no network needed for match)
+type IdentifyResult = {
+  cardId: string;
+  name: string;
+  confidence: number;             // 0..1
+  imageUrl: string;               // high-res
+  alternates: { cardId: string; confidence: number }[]; // for a "did you mean" picker
+};
+```
+
+---
+
+## Phase 0 — Scaffold & data ingest
+
+**Goal:** Repo builds, runs, and can read the card dataset.
+
+- [ ] Init monorepo (npm/pnpm workspaces), Vite React app, Fastify server, shared packages.
+- [ ] Write `CLAUDE.md`: commands (`dev`, `build`, `test`), code style, "never gate card content," test-before-commit rule.
+- [ ] Import my `metadata.json` + images into `packages/card-data`; generate a typed `Card` interface and an `imageUrl(cardId)` helper.
+- [ ] `tools/build-hash-index.ts`: compute a pHash for every card image and emit `packages/phash/index.json` (cardId → hash). Run once, commit the output.
+- [ ] Smoke test: a script that loads the hash index and metadata and prints counts.
+
+**Done when:** `pnpm dev` boots web + server; hash index covers all cards; tests green.
+
+---
+
+## Phase 1 — Video rooms
+
+**Goal:** Two-to-four people join a room by link and see each other's overhead feeds.
+
+- [ ] Server: create-room, join-room, mint LiveKit tokens. WS connection per client.
+- [ ] Client: "Create room" → shareable URL; "Join" via URL. Name + camera select on entry.
+- [ ] Publish the **overhead camera** track; subscribe to all peers.
+- [ ] Video grid with two layouts: **2×2 grid** and **focus** (one large + thumbnails). Toggle persists in `RoomState.layout`.
+- [ ] Per-feed label: player name + turn indicator dot.
+- [ ] Phone-as-camera support: responsive layout so a phone can be the overhead cam while a laptop shows the table. Document the recommended physical setup in `README`.
+
+**Done when:** Two browsers in different networks see each other's mats live with acceptable latency; layout toggle works for all.
+
+**Acceptance test:** Open two tabs (or two devices), join same room, confirm bidirectional video + label/turn dot rendering.
+
+---
+
+## Phase 2 — Click-to-identify (the killer feature)
+
+**Goal:** Click anywhere on any feed → the card under the cursor pops up in high-res. Target accuracy/latency better than SpellTable.
+
+Create `RECOGNITION.md` documenting the pipeline. **Note:** the original *Ink Well Keeper* scanner used Apple's Vision framework, which does not exist on the web. We are rebuilding the same conceptual pipeline with web libraries:
+
+| Vision step (native) | Web replacement |
+|---|---|
+| `VNDetectRectanglesRequest` (find card quad) | **OpenCV.js**: grayscale → blur → Canny/threshold → `findContours` → `approxPolyDP`, filter by Lorcana aspect ratio |
+| Perspective correction | **OpenCV.js**: `getPerspectiveTransform` + `warpPerspective` |
+| `VNGenerateImageFeaturePrintRequest` + distance | **pHash** (Hamming NN) — upgrade to an **ONNX embedding model** (MobileNet-class) via ONNX Runtime Web with cosine NN if pHash isn't robust to foils/photos |
+| `VNRecognizeTextRequest` (read name) | **Tesseract.js** (WASM), cropped to title bar |
+
+**Pipeline (runs client-side on the viewer's machine):**
+1. **Frame grab:** draw the clicked `<video>` element to an offscreen `<canvas>`; read pixels. (Works for remote peer streams — no server round-trip.)
+2. **Card localization (OpenCV.js):** around the click point, detect the nearest card-shaped quadrilateral. Lorcana cards have a consistent aspect ratio — use it to filter candidates.
+3. **Perspective correction (OpenCV.js):** warp the detected quad to a flat, upright, fixed-size card image. This is what makes overhead-angle + tilted cards recognizable (and where SpellTable falls down).
+4. **Match:** **pHash** the normalized crop; nearest-neighbor (Hamming distance) against `packages/phash/index.json`. Tune the distance threshold against the real-photo fixture set (the Vision thresholds won't transfer). **If pHash accuracy on real foils/photos is poor, swap this step for an ONNX embedding model** — generate reference embeddings offline with the same model, match by cosine distance. Still fully client-side.
+5. **Multi-frame voting:** sample ~3–5 frames over ~400ms and take the majority match to kill glare/foil/motion flicker.
+6. **Result UI:** show high-res `imageUrl` in a modal. If top-2 confidences are close, show a small "did you mean?" alternates strip instead of guessing.
+
+- [ ] Implement steps 1–6; add an OCR fallback on the **card title bar only** as a tiebreaker when pHash is ambiguous (foil/Enchanted cards especially — these were unsupported in Glimmer Scan, so handle gracefully).
+- [ ] Cache last N identified cards per player as clickable thumbnails (history rail), like SpellTable.
+- [ ] Graceful failure: if no confident match, show "couldn't read that — try again or search manually" + a text search over `metadata.json`.
+
+**Done when:** Clicking a clearly-visible card in a peer's feed shows the correct high-res card >90% of the time within ~1s; ambiguous cases show alternates rather than wrong guesses.
+
+**Acceptance test:** Fixture set of 20 photographed cards at overhead angles → assert top-1 or top-3 (with alternates) correctness.
+
+---
+
+## Phase 3 — Game aids (synced state)
+
+**Goal:** Track the stuff players otherwise track on paper.
+
+- [ ] **Lore counter** per player, 0→20, with a clear win highlight at 20.
+- [ ] **Turn indicator + optional turn clock** (SpellTable-style "whose turn is it").
+- [ ] Optional **ink/available counter** (manual increment/decrement).
+- [ ] All counters live in `RoomState`, synced via server WS so every player sees the same numbers. Last-write-wins is fine.
+- [ ] Quick-reset for a new game.
+
+**Done when:** Counter changes by one player appear for all others within ~200ms; refresh rejoins room with current state intact.
+
+---
+
+## Phase 4 — Polish & resilience
+
+- [ ] **Face-cam PiP:** optional second camera, shrunk into a corner of your own feed (the OBS-style setup players use, but built in).
+- [ ] Reconnection: rejoin room and re-subscribe on network blips without losing counters.
+- [ ] Connection-quality indicator per feed; auto-downgrade video resolution if needed.
+- [ ] Lighting/setup helper: a first-run guide for camera height/angle to maximize identify accuracy.
+- [ ] Accessibility pass + mobile layout cleanup.
+- [ ] **Community Code compliance:** persistent "Not affiliated with / endorsed by Disney or Ravensburger" footer; no paywall on any card content; donations/hosting-support only if monetizing at all.
+
+---
+
+## Phase 5 — Optional stretch
+
+- [ ] Spectator mode (read-only join).
+- [ ] Deck import (Dreamborn CSV) to show a sidebar of what *should* be in a player's deck for quick reference.
+- [ ] "Zoom region" instead of single-card: drag a box to identify several cards at once.
+- [ ] Replay/share a still of the board state.
+
+---
+
+## How to run this with Claude Code
+
+1. Drop this file in the repo root as `PLAN.md` and let Claude Code create `CLAUDE.md` in Phase 0.
+2. Work **one phase per session/branch**; ask Claude Code to write tests for each phase's acceptance criteria before marking it done.
+3. After each phase, run the acceptance test, then commit.
+4. Hand Claude Code your existing Ink Well Keeper recognition constants when you reach Phase 2 — that's the single biggest accelerator here.
+
+## Open questions to resolve before coding
+
+- LiveKit Cloud vs. self-hosted SFU? (Cloud free tier is fine to start.)
+- ~~Is your existing recognition logic Swift-only?~~ **Resolved:** it uses Apple Vision (native, not web-portable), so Phase 2 rebuilds the pipeline in the browser with OpenCV.js + pHash/ONNX + Tesseract.js.
+- **pHash vs. embedding model:** build the pHash path first; decide whether to upgrade to an ONNX embedding based on accuracy on the real-photo fixture set (foils/Enchanted are the likely failure mode).
+- Max players per room for v1 — lock to 2 first, design state for up to 4.

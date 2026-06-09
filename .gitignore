@@ -1,0 +1,25 @@
+node_modules/
+dist/
+build/
+.turbo/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Generated data artifacts are committed (see packages/card-data/src/generated),
+# but large local image caches are not bundled.
+apps/web/public/cards/
