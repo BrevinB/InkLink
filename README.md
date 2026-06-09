@@ -12,8 +12,8 @@ up a high-res image** — no more holding cards up to the cam.
 | Phase | What | State |
 |-------|------|-------|
 | 0 | Scaffold + card-data + pHash index | ✅ done |
-| 1 | Video rooms (LiveKit) | ⬜ next |
-| 2 | Click-to-identify (OpenCV.js + pHash + Tesseract.js) | ⬜ |
+| 1 | Video rooms (LiveKit) | ✅ done |
+| 2 | Click-to-identify (OpenCV.js + pHash + Tesseract.js) | ⬜ next |
 | 3 | Game aids (lore/turn/ink counters) | ⬜ |
 | 4 | Polish & resilience | ⬜ |
 
@@ -29,6 +29,23 @@ npm run build:hash-index    # precompute pHash for every local card image (needs
 npm run smoke               # Phase 0 acceptance check (counts + invariants)
 npm test                    # vitest
 ```
+
+### Running the rooms (Phase 1)
+
+```bash
+# 1. Start a local LiveKit dev server (well-known devkey/secret — no signup):
+#    brew install livekit  (or see https://docs.livekit.io)
+livekit-server --dev
+
+# 2. In another terminal, boot the API server + web client:
+npm run dev          # server on :3001, web on :5173
+
+# 3. Open http://localhost:5173 in two tabs/devices, create a room in one,
+#    paste the URL into the other. Each publishes its overhead camera.
+```
+
+For production, point the server at a LiveKit Cloud project (free tier) via `LIVEKIT_URL`,
+`LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and the web at the API via `VITE_SERVER_URL`.
 
 The legacy *Ink Well Keeper* assets (card JSON + ~5.5k AVIF images) live **outside this repo** at
 `/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper/`. The build scripts read from there

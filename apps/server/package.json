@@ -7,5 +7,11 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts"
   },
-  "comment": "Phase 1 fleshes this out (rooms, ws, LiveKit tokens). Phase 0 = placeholder."
+  "dependencies": {
+    "@fastify/cors": "^10.0.1",
+    "@fastify/websocket": "^11.0.1",
+    "@inklink/shared": "*",
+    "fastify": "^5.1.0",
+    "livekit-server-sdk": "^2.9.2"
+  }
 }

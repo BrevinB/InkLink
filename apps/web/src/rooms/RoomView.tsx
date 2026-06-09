@@ -1,0 +1,148 @@
+import { useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ConnectionState } from 'livekit-client';
+import type { RoomLayout } from '@inklink/shared';
+import { Disclaimer } from '../components/Disclaimer.js';
+import { getToken } from '../lib/api.js';
+import { getIdentity, getStoredName, setStoredName } from '../lib/identity.js';
+import { type LiveKitConnectOptions, useLiveKitRoom } from '../lib/useLiveKitRoom.js';
+import { useRoomState } from '../lib/useRoomState.js';
+import { JoinForm } from './JoinForm.js';
+import { VideoGrid, type Seat } from './VideoGrid.js';
+
+export function RoomView() {
+  const { roomId = '' } = useParams();
+  const navigate = useNavigate();
+  const identity = useMemo(() => getIdentity(), []);
+
+  const [name, setName] = useState(getStoredName());
+  const [joined, setJoined] = useState(false);
+  const [lk, setLk] = useState<LiveKitConnectOptions | null>(null);
+
+  const conn = joined ? { roomId, identity, name } : null;
+  const { roomState, connected, send } = useRoomState(conn);
+  const { participants, state, error, micEnabled, toggleMic } = useLiveKitRoom(lk);
+
+  async function handleJoin(playerName: string, deviceId: string | undefined) {
+    setStoredName(playerName);
+    setName(playerName);
+    const tok = await getToken(roomId, identity, playerName);
+    setLk({ url: tok.url, token: tok.token, deviceId });
+    setJoined(true);
+  }
+
+  if (!joined) {
+    return (
+      <div className="flex h-full flex-col">
+        <div className="min-h-0 flex-1">
+          <JoinForm roomId={roomId} defaultName={name} onJoin={handleJoin} />
+        </div>
+        <Disclaimer />
+      </div>
+    );
+  }
+
+  const players = roomState?.players ?? [];
+  const seats: Seat[] = participants.map((info) => {
+    const p = players.find((pl) => pl.id === info.identity);
+    return { info, name: p?.name ?? info.name, lore: p?.lore };
+  });
+  const activePlayerId = roomState?.turn.activePlayerId ?? '';
+  const layout: RoomLayout = roomState?.layout ?? 'grid';
+
+  function setLayout(next: RoomLayout) {
+    send({ type: 'setLayout', layout: next });
+  }
+  function passTurn() {
+    if (players.length === 0) return;
+    const idx = players.findIndex((p) => p.id === activePlayerId);
+    const next = players[(idx + 1) % players.length]!;
+    send({ type: 'setTurn', activePlayerId: next.id, turnNumber: (roomState?.turn.turnNumber ?? 0) + 1 });
+  }
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+    } catch {
+      /* clipboard may be blocked; ignore */
+    }
+  }
+
+  const connecting = state === ConnectionState.Connecting || (!connected && joined);
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex flex-wrap items-center gap-2 border-b border-ink-800 px-3 py-2">
+        <span className="font-semibold text-white">InkLink</span>
+        <button
+          onClick={copyLink}
+          className="rounded-md bg-ink-800 px-2.5 py-1 font-mono text-sm text-ink-300 ring-1 ring-ink-700 hover:bg-ink-700"
+          title="Copy invite link"
+        >
+          {roomId} · copy link
+        </button>
+
+        <span className="ml-2 text-xs text-ink-300/50">
+          {state}
+          {error ? ` · ${error}` : ''}
+        </span>
+
+        <div className="ml-auto flex items-center gap-2">
+          <div className="flex overflow-hidden rounded-md ring-1 ring-ink-700">
+            {(['grid', 'focus'] as const).map((l) => (
+              <button
+                key={l}
+                onClick={() => setLayout(l)}
+                className={`px-3 py-1 text-sm capitalize ${
+                  layout === l ? 'bg-ink-500 text-white' : 'bg-ink-800 text-ink-300/70 hover:bg-ink-700'
+                }`}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={toggleMic}
+            className={`rounded-md px-3 py-1 text-sm ring-1 ring-ink-700 ${
+              micEnabled ? 'bg-ink-500 text-white' : 'bg-ink-800 text-ink-300/70 hover:bg-ink-700'
+            }`}
+          >
+            {micEnabled ? 'Mic on' : 'Mic off'}
+          </button>
+          <button
+            onClick={passTurn}
+            className="rounded-md bg-ink-800 px-3 py-1 text-sm text-ink-300/80 ring-1 ring-ink-700 hover:bg-ink-700"
+          >
+            Pass turn →
+          </button>
+          <button
+            onClick={() => navigate('/')}
+            className="rounded-md bg-red-900/60 px-3 py-1 text-sm text-red-200 ring-1 ring-red-800/60 hover:bg-red-900"
+          >
+            Leave
+          </button>
+        </div>
+      </header>
+
+      <main className="min-h-0 flex-1 p-3">
+        {error && state === ConnectionState.Disconnected ? (
+          <div className="grid h-full place-items-center px-6 text-center">
+            <div className="max-w-md space-y-2">
+              <p className="text-red-400">Couldn't connect to the video server.</p>
+              <p className="text-sm text-ink-300/60">{error}</p>
+              <p className="text-xs text-ink-300/40">
+                In local dev, make sure <code className="font-mono">livekit-server --dev</code> is
+                running and the API server points at it.
+              </p>
+            </div>
+          </div>
+        ) : connecting && seats.length === 0 ? (
+          <div className="grid h-full place-items-center text-ink-300/50">Connecting to the table…</div>
+        ) : (
+          <VideoGrid seats={seats} layout={layout} activePlayerId={activePlayerId} />
+        )}
+      </main>
+
+      <Disclaimer />
+    </div>
+  );
+}
