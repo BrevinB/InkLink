@@ -1,0 +1,31 @@
+# Self-host option: a local LiveKit dev SFU + the InkLink server, for trying the full stack
+# without LiveKit Cloud. Run the web client separately with `npm run dev:web` (or build + serve
+# apps/web/dist) pointed at http://localhost:3001.
+#
+#   docker compose up --build
+#
+# Note: LIVEKIT_URL must be reachable from the BROWSER (it's handed to the client), hence
+# localhost:7880 rather than the compose-internal hostname.
+services:
+  livekit:
+    image: livekit/livekit-server:latest
+    command: --dev --bind 0.0.0.0
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    ports:
+      - "3001:8080"
+    environment:
+      PORT: "8080"
+      CORS_ORIGIN: "*"
+      LIVEKIT_URL: "ws://localhost:7880"
+      LIVEKIT_API_KEY: "devkey"
+      LIVEKIT_API_SECRET: "secret"
+    depends_on:
+      - livekit

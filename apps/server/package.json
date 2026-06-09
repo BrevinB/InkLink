@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "start": "tsx src/index.ts"
+    "start": "tsx src/index.ts",
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/server.mjs --external:fastify --external:@fastify/cors --external:@fastify/websocket --external:livekit-server-sdk",
+    "start:prod": "node dist/server.mjs"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",
@@ -13,5 +15,8 @@
     "@inklink/shared": "*",
     "fastify": "^5.1.0",
     "livekit-server-sdk": "^2.9.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
   }
 }

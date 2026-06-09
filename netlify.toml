@@ -1,0 +1,11 @@
+# Netlify config for the InkLink web client (static SPA). Set VITE_SERVER_URL in the site's
+# environment variables (Site settings -> Environment) to your deployed server URL.
+[build]
+  command = "npm run build"
+  publish = "apps/web/dist"
+
+# SPA fallback so /room/:id works on direct load / refresh.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

@@ -14,8 +14,9 @@ up a high-res image** — no more holding cards up to the cam.
 | 0 | Scaffold + card-data + pHash index | ✅ done |
 | 1 | Video rooms (LiveKit) | ✅ done |
 | 2 | Click-to-identify (OpenCV.js + pHash + Tesseract.js) | ⬜ next |
-| 3 | Game aids (lore/turn/ink counters) | ⬜ |
-| 4 | Polish & resilience | ⬜ |
+| 3 | Game aids (lore/turn/ink counters) | ✅ done |
+| 4 | Polish & resilience | ✅ done |
+| Host | Deploy configs (see `DEPLOY.md`) | ✅ ready |
 
 See `ProjectPlan.txt` for the full plan, `docs/DECISIONS.md` for architecture calls,
 `docs/DATA-NOTES.md` for the legacy-data reality, and `RECOGNITION.md` for the identify pipeline.

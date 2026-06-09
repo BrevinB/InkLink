@@ -8,9 +8,11 @@ Live tracker for the autonomous build. Each phase commits independently so progr
 | 1 | Video rooms (LiveKit) + synced room state | ✅ done | 2bdd153 |
 | 2 | Click-to-identify (OpenCV.js + pHash + Tesseract OCR) | ✅ done | (pending) |
 | 3 | Game aids (lore/turn/ink counters, synced) | ✅ done | (pending) |
-| 4 | Polish & resilience (PiP, reconnection, quality, a11y, mobile) | 🛠️ in progress | — |
-| Host | Deploy configs (Docker, fly.toml, vercel/netlify, env docs) | ⬜ | — |
+| 4 | Polish & resilience (reconnection, quality, a11y, mobile, setup guide) | ✅ done | ff15db2 |
+| Host | Deploy configs (Docker, fly.toml, vercel/netlify, env docs) | 🛠️ in progress | — |
 | 5 | Optional stretch (spectator, deck import, zoom region) | ⬜ (if budget) | — |
+
+Face-cam PiP (Phase 4 optional) deferred — not core to the play loop.
 
 ## Resume notes
 - Legacy assets (read-only): `/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper/`
