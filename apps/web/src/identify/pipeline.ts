@@ -71,7 +71,10 @@ export async function identifyAt(
   const best = frames.reduce((a, b) => (b.topDist < a.topDist ? b : a));
   let ocr: string[] = [];
   try {
-    ocr = await ocrLines(best.flat);
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('ocr timeout')), 10_000),
+    );
+    ocr = await Promise.race([ocrLines(best.flat), timeout]);
   } catch {
     /* OCR is best-effort; pHash can carry the match */
   }
