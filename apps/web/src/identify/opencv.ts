@@ -72,6 +72,16 @@ export function warmCv(): void {
   getWorker();
 }
 
+/** True once the worker is usable, waiting up to maxMs. Call once per identify (not per frame)
+ *  so a still-compiling worker costs one wait, not one per sampled frame. */
+export async function cvReadyWithin(maxMs: number): Promise<boolean> {
+  if (cvDisabled()) return false;
+  getWorker();
+  if (workerReady) return true;
+  await Promise.race([readyPromise, new Promise((r) => setTimeout(r, maxMs))]);
+  return workerReady;
+}
+
 /**
  * Localize the card under (frame.x, frame.y) and return a flattened FLAT_W x FLAT_H canvas, or
  * null if no card-shaped quad is found (or the worker isn't ready yet).
@@ -79,16 +89,8 @@ export function warmCv(): void {
 export async function localizeAndFlatten(frame: GrabbedFrame): Promise<HTMLCanvasElement | null> {
   if (cvDisabled()) return null;
   const w = getWorker();
-
-  // Give a just-started worker a few seconds, then fall back to the crop for this click —
-  // the compile keeps going and later clicks get real localization.
-  if (!workerReady) {
-    await Promise.race([readyPromise, new Promise((r) => setTimeout(r, 4_000))]);
-    if (!workerReady) {
-      console.warn('[cv] worker not ready yet — falling back to crop for this click');
-      return null;
-    }
-  }
+  // No per-frame waiting: the pipeline gates on cvReadyWithin() once per identify.
+  if (!workerReady) return null;
 
   const ctx = frame.canvas.getContext('2d');
   if (!ctx) return null;

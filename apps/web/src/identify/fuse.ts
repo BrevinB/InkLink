@@ -40,7 +40,11 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
 
   if (inputs.gray) {
     const neighbors = queryPHash(inputs.gray, 6);
-    neighbors.forEach((n, i) => add(n.cardId, 0.85 * n.confidence * (i === 0 ? 1 : 0.55), 'phash'));
+    // The index's 1-d/64 similarity is far too generous for video frames: real same-card hits
+    // land at d≤10 and d≥16 is pure noise. Rescale on d/16 so junk frames contribute nothing
+    // (and the identify honestly fails) instead of producing a confident wrong card.
+    const conf = (d: number) => Math.max(0, 1 - d / 16);
+    neighbors.forEach((n, i) => add(n.cardId, 0.85 * conf(n.distance) * (i === 0 ? 1 : 0.55), 'phash'));
   }
 
   if (tally.size === 0) return null;

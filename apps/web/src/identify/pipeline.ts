@@ -6,7 +6,7 @@ import type { IdentifyResult } from '@inklink/shared';
 import type { CatalogIndex } from './catalogIndex.js';
 import { fuse } from './fuse.js';
 import { grabFrame, type GrabbedFrame } from './grabFrame.js';
-import { CARD_ASPECT, FLAT_H, FLAT_W, localizeAndFlatten } from './opencv.js';
+import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten } from './opencv.js';
 import { ocrLines } from './ocr.js';
 import { toGray32 } from './canvasGray.js';
 import { queryPHash } from './phashMatch.js';
@@ -69,6 +69,8 @@ export async function identifyAt(
   index: CatalogIndex,
   opts: IdentifyOptions = {},
 ): Promise<IdentifyResult | null> {
+  const cvUp = await cvReadyWithin(4_000);
+  if (!cvUp) console.warn('[identify] OpenCV not ready — centered-crop fallback this round');
   console.log('[identify] sampling frames…');
   const frames = await sampleFrames(video, clientX, clientY, opts.frames ?? 3, opts.gapMs ?? 110);
   console.log(`[identify] got ${frames.length} frames, topDists: ${frames.map((f) => f.topDist).join(', ')}`);
