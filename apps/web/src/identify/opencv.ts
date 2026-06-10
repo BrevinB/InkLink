@@ -1,8 +1,12 @@
-// Main-thread side of card localization: a thin RPC wrapper around cvWorker.ts, where OpenCV.js
-// actually lives. The ~10MB wasm compile freezes the UI thread for tens of seconds (Safari and
-// Chrome both), so all cv work happens in the worker; this file just ships pixels back and forth.
+// Main-thread side of card localization: a thin RPC wrapper around public/cv-worker.js, where
+// OpenCV.js actually lives. Two constraints shape this: (1) opencv's wasm compile on the main
+// thread freezes the tab, so all cv work happens in a worker; (2) esbuild's pre-bundle of the
+// opencv UMD hangs its evaluation forever, so the worker is a CLASSIC worker served raw from
+// public/ that importScripts the untransformed asset (?url keeps it out of the module graph).
 // Returns null on any failure or while the worker is still warming — the pipeline falls back to
 // a centered crop.
+import cvUrl from '@techstark/opencv-js/dist/opencv.js?url';
+import { FLAT_H, FLAT_W } from './cardGeometry.js';
 import type { GrabbedFrame } from './grabFrame.js';
 
 export { CARD_ASPECT, FLAT_H, FLAT_W } from './cardGeometry.js';
@@ -38,7 +42,7 @@ const pending = new Map<number, (r: ImageData | null) => void>();
 function getWorker(): Worker {
   if (!worker) {
     console.log('[cv] starting OpenCV worker (wasm compiles off the UI thread)…');
-    worker = new Worker(new URL('./cvWorker.ts', import.meta.url), { type: 'module' });
+    worker = new Worker(`/cv-worker.js?cv=${encodeURIComponent(cvUrl)}&w=${FLAT_W}&h=${FLAT_H}`);
     worker.onmessage = (e: MessageEvent) => {
       const msg = e.data as WorkerReply;
       if (msg.type === 'ready') {

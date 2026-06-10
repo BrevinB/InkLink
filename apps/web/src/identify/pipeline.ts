@@ -45,8 +45,9 @@ async function sampleFrames(
     const frame = grabFrame(video, clientX, clientY);
     if (frame) {
       console.log(`[identify] frame ${i}: grabbed, running OpenCV…`);
-      const flat = (await localizeAndFlatten(frame).catch((e) => { console.warn(`[identify] OpenCV failed frame ${i}:`, e); return null; })) ?? regionCrop(frame);
-      console.log(`[identify] frame ${i}: flattened, running pHash…`);
+      const cvFlat = await localizeAndFlatten(frame).catch((e) => { console.warn(`[identify] OpenCV failed frame ${i}:`, e); return null; });
+      const flat = cvFlat ?? regionCrop(frame);
+      console.log(`[identify] frame ${i}: ${cvFlat ? 'cv found card quad' : 'NO quad — crop fallback'}, running pHash…`);
       const gray = toGray32(flat);
       const nn = queryPHash(gray, 1);
       console.log(`[identify] frame ${i}: pHash topDist=${nn[0]?.distance ?? 64}`);

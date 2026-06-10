@@ -80,6 +80,11 @@ export function matchByName(index: CatalogIndex, lines: string[]): CardMatch | n
   let best: Tiered | null = null;
   for (const q of queries) {
     const hit = bestForQuery(index, q, allText);
+    // Single Title-case words come from the "others" bucket — usually a character name plucked
+    // out of RULES text (e.g. "Alice" on a card that mentions her), not the card's title. Cap
+    // them so they can't outscore a decent visual match.
+    const weak = !/\s/.test(q) && q !== q.toUpperCase();
+    if (hit && weak) hit.confidence = Math.min(hit.confidence, 0.45);
     if (hit && (!best || hit.confidence > best.confidence)) best = hit;
     if (best && best.confidence >= 0.97) break; // good enough, stop early
   }

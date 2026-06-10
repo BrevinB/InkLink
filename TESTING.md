@@ -50,6 +50,13 @@ npm run build        # production web build (sanity that it bundles)
 > What this does **not** test: live video, the in-browser camera→OpenCV→OCR pipeline, and the
 > Docker image. Those need a browser/camera and are covered below.
 
+**Headless identify e2e (no camera needed):** with `npm run dev` running, this renders real card
+images into a fake video feed in headless Chromium, clicks them, and checks the pipeline returns
+the right card (OpenCV worker + localization + pHash + OCR + fusion, end to end):
+```bash
+node tools/identify-e2e.mjs        # needs the legacy image dir (LEGACY_ROOT) for test images
+```
+
 ---
 
 ## 2. Fastest real run — one machine, two browser tabs (~5 minutes)
