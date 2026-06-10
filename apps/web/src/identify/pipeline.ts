@@ -44,9 +44,12 @@ async function sampleFrames(
   for (let i = 0; i < count; i++) {
     const frame = grabFrame(video, clientX, clientY);
     if (frame) {
-      const flat = (await localizeAndFlatten(frame).catch(() => null)) ?? regionCrop(frame);
+      console.log(`[identify] frame ${i}: grabbed, running OpenCV…`);
+      const flat = (await localizeAndFlatten(frame).catch((e) => { console.warn(`[identify] OpenCV failed frame ${i}:`, e); return null; })) ?? regionCrop(frame);
+      console.log(`[identify] frame ${i}: flattened, running pHash…`);
       const gray = toGray32(flat);
       const nn = queryPHash(gray, 1);
+      console.log(`[identify] frame ${i}: pHash topDist=${nn[0]?.distance ?? 64}`);
       out.push({ flat, gray, topDist: nn[0]?.distance ?? 64 });
     }
     if (i < count - 1) await sleep(gapMs);
@@ -66,17 +69,24 @@ export async function identifyAt(
   index: CatalogIndex,
   opts: IdentifyOptions = {},
 ): Promise<IdentifyResult | null> {
+  console.log('[identify] sampling frames…');
   const frames = await sampleFrames(video, clientX, clientY, opts.frames ?? 3, opts.gapMs ?? 110);
+  console.log(`[identify] got ${frames.length} frames, topDists: ${frames.map((f) => f.topDist).join(', ')}`);
   if (frames.length === 0) return null;
   const best = frames.reduce((a, b) => (b.topDist < a.topDist ? b : a));
+  console.log(`[identify] best frame topDist: ${best.topDist}`);
   let ocr: string[] = [];
   try {
+    console.log('[identify] starting OCR…');
     const timeout = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('ocr timeout')), 10_000),
     );
     ocr = await Promise.race([ocrLines(best.flat), timeout]);
-  } catch {
-    /* OCR is best-effort; pHash can carry the match */
+    console.log('[identify] OCR lines:', ocr);
+  } catch (e) {
+    console.warn('[identify] OCR failed/timed out:', e);
   }
-  return fuse(index, { ocrLines: ocr, gray: best.gray });
+  const result = fuse(index, { ocrLines: ocr, gray: best.gray });
+  console.log('[identify] fuse result:', result);
+  return result;
 }

@@ -1,7 +1,7 @@
 // React hook tying a click to the identify pipeline, plus history and manual/alternate selection.
 // Lazily loads the catalog (1.5MB) and warms OpenCV/Tesseract on first use so the landing page
 // stays light.
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { IdentifyResult } from '@inklink/shared';
 import { cards, sets, imageUrl } from '@inklink/card-data';
 import { buildCatalogIndex, type CatalogIndex } from './catalogIndex.js';
@@ -53,6 +53,13 @@ export function useIdentify(): UseIdentify {
   const [index, setIndex] = useState<CatalogIndex | null>(null);
   const indexRef = useRef<CatalogIndex | null>(null);
   const busyRef = useRef(false);
+
+  // Warm the OpenCV worker + OCR worker as soon as the room view mounts, so the (slow) wasm
+  // compiles are usually done before the first click instead of stalling it.
+  useEffect(() => {
+    warmCv();
+    warmOcr();
+  }, []);
 
   const ensureIndex = useCallback(async (): Promise<CatalogIndex> => {
     if (indexRef.current) return indexRef.current;

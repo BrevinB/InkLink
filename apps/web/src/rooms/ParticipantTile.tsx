@@ -50,6 +50,7 @@ export function ParticipantTile({
   const canIdentify = !!onIdentify && hasVideo;
 
   function handleClick(e: React.MouseEvent) {
+    console.log('[tile] click', { canIdentify, hasVideo, hasOnIdentify: !!onIdentify, hasVideoRef: !!videoRef.current, videoTrack: !!info.videoTrack, videoMuted: info.videoMuted });
     if (canIdentify && videoRef.current) onIdentify!(videoRef.current, e.clientX, e.clientY);
     else onClick?.();
   }

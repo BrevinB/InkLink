@@ -6,13 +6,18 @@ import { createWorker, type Worker } from 'tesseract.js';
 let workerPromise: Promise<Worker> | null = null;
 
 async function getWorker(): Promise<Worker> {
-  if (!workerPromise) workerPromise = createWorker('eng');
+  if (!workerPromise) {
+    console.log('[ocr] initializing Tesseract worker…');
+    workerPromise = createWorker('eng').then((w) => { console.log('[ocr] worker ready'); return w; });
+  }
   return workerPromise;
 }
 
 export async function ocrLines(canvas: HTMLCanvasElement): Promise<string[]> {
   const worker = await getWorker();
+  console.log('[ocr] recognize start');
   const { data } = await worker.recognize(canvas);
+  console.log('[ocr] recognize done');
   const fromLines = data.lines?.map((l) => l.text.trim()).filter(Boolean);
   if (fromLines && fromLines.length) return fromLines;
   return data.text
