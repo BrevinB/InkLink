@@ -29,12 +29,19 @@ const catalog = JSON.parse(
 const cardMeta = new Map(catalog.cards.map((c) => [c.id, c]));
 
 async function hashFile(path: string): Promise<string> {
+  // MUST mirror the runtime canvas path (apps/web/src/identify/canvasGray.ts): resize the COLOR
+  // image to HASH_INPUT² first, then apply Rec.601 luma — NOT sharp's .grayscale() (Rec.709) before
+  // a Lanczos resize. Matching weights + resize order is worth ~10 bits of Hamming budget per match.
   const { data } = await sharp(path)
-    .grayscale()
-    .resize(HASH_INPUT, HASH_INPUT, { fit: 'fill' })
+    .resize(HASH_INPUT, HASH_INPUT, { fit: 'fill', kernel: 'cubic' })
+    .removeAlpha()
     .raw()
-    .toBuffer({ resolveWithObject: true });
-  return computePHash(data); // 1 channel after grayscale -> HASH_INPUT*HASH_INPUT bytes
+    .toBuffer({ resolveWithObject: true }); // 3 channels (RGB)
+  const gray = new Uint8Array(HASH_INPUT * HASH_INPUT);
+  for (let i = 0, p = 0; i < gray.length; i++, p += 3) {
+    gray[i] = (0.299 * data[p]! + 0.587 * data[p + 1]! + 0.114 * data[p + 2]!) | 0;
+  }
+  return computePHash(gray);
 }
 
 async function main() {

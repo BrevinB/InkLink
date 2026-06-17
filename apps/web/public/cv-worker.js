@@ -100,9 +100,11 @@ function localizeAndFlatten(img, cx, cy) {
         var bl = corners[3];
         var w = (sideLen(tl, tr) + sideLen(bl, br)) / 2;
         var h = (sideLen(tl, bl) + sideLen(tr, br)) / 2;
-        var aspect = w / h;
-        // accept portrait-ish card aspect with skew tolerance; pick tightest quad over the click
-        if (aspect > 0.45 && aspect < 0.95 && pointInQuad(cx, cy, pts) && rectArea < bestArea) {
+        // Orientation-independent: minAreaRect reports w/h in arbitrary order, so a portrait card
+        // can come back "landscape". Lorcana cards are 63x88 -> 0.716; accept 0.55..0.9 with skew.
+        var aspect = Math.min(w, h) / Math.max(w, h);
+        // pick tightest card-aspect quad over the click
+        if (aspect > 0.55 && aspect < 0.9 && pointInQuad(cx, cy, pts) && rectArea < bestArea) {
           best = corners;
           bestArea = rectArea;
         }
