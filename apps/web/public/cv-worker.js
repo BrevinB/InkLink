@@ -61,15 +61,20 @@ try {
   self.postMessage({ type: 'init-error', message: String(e) });
 }
 
-function orderCorners(pts) {
-  // tl=min(x+y), br=max(x+y), tr=min(y-x), bl=max(y-x)
-  var bySum = pts.slice().sort(function (a, b) {
-    return a.x + a.y - (b.x + b.y);
-  });
-  var byDiff = pts.slice().sort(function (a, b) {
-    return a.y - a.x - (b.y - b.x);
-  });
-  return [bySum[0], byDiff[0], bySum[3], byDiff[3]]; // tl, tr, br, bl
+// Order the (winding-ordered) quad corners so the warp puts the card's long axis along the output's
+// long axis — independent of how the card is rotated in the frame. The perspective warp removes the
+// rotation entirely (any quad -> axis-aligned rect); matching the long edge to the long output side
+// removes aspect squish for sideways cards (the 90/270-degree failure). The remaining 180-degree
+// flip is absorbed by ORB's rotation-invariant descriptors.
+function srcTriForAspect(pts, wantLandscape) {
+  var e0 = sideLen(pts[0], pts[1]); // length of edge pts0->pts1 (becomes the output's top edge)
+  var e1 = sideLen(pts[1], pts[2]);
+  // Top edge should be the LONG physical edge for a landscape frame, the SHORT one for portrait.
+  var startAt1 = wantLandscape ? e1 > e0 : e1 < e0;
+  var o = startAt1 ? [pts[1], pts[2], pts[3], pts[0]] : [pts[0], pts[1], pts[2], pts[3]];
+  return cv.matFromArray(4, 1, cv.CV_32FC2, [
+    o[0].x, o[0].y, o[1].x, o[1].y, o[2].x, o[2].y, o[3].x, o[3].y,
+  ]);
 }
 
 function pointInQuad(px, py, q) {
@@ -127,22 +132,16 @@ function localizeAndFlatten(img, cx, cy, maxAreaFrac) {
         var rect = cv.minAreaRect(c);
         var rectArea = rect.size.width * rect.size.height;
         if (!rectArea || cArea / rectArea < 0.8) continue;
-        var pts = cv.RotatedRect.points(rect);
-        var corners = orderCorners(pts);
-        var tl = corners[0];
-        var tr = corners[1];
-        var br = corners[2];
-        var bl = corners[3];
-        var w = (sideLen(tl, tr) + sideLen(bl, br)) / 2;
-        var h = (sideLen(tl, bl) + sideLen(tr, br)) / 2;
-        // Orientation-independent: minAreaRect reports w/h in arbitrary order, so a portrait card
-        // can come back "landscape". Lorcana cards are 63x88 -> 0.716; accept 0.55..0.9 with skew.
+        var pts = cv.RotatedRect.points(rect); // 4 corners in winding order
+        var w = (sideLen(pts[0], pts[1]) + sideLen(pts[2], pts[3])) / 2;
+        var h = (sideLen(pts[1], pts[2]) + sideLen(pts[3], pts[0])) / 2;
+        // Lorcana cards are 63x88 -> 0.716; accept 0.55..0.9 with skew (orientation-independent).
         var aspect = Math.min(w, h) / Math.max(w, h);
         // Pick the tightest (smallest) card-aspect quad over the click — the single card under the
         // finger, not a multi-card blob. ORB then confirms identity, so an occasional sub-region
         // crop yields a low-confidence miss rather than a wrong card.
         if (aspect > 0.55 && aspect < 0.9 && pointInQuad(cx, cy, pts) && rectArea < bestArea) {
-          best = corners;
+          best = pts;
           bestArea = rectArea;
         }
       } finally {
@@ -152,16 +151,16 @@ function localizeAndFlatten(img, cx, cy, maxAreaFrac) {
 
     if (!best) return null;
 
-    // Warp the same quad to BOTH a portrait and a landscape frame. We don't know the card's true
-    // orientation yet (Location cards are landscape, everything else portrait), so the ORB step
-    // matches each candidate against the frame for its stored orientation. All warp Mats route
-    // through the cleanup array so an exception can't leak wasm heap.
-    var srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-      best[0].x, best[0].y, best[1].x, best[1].y, best[2].x, best[2].y, best[3].x, best[3].y,
-    ]);
-    mats.push(srcTri);
-    var portrait = warpTo(src, srcTri, FLAT_W, FLAT_H, mats);
-    var landscape = warpTo(src, srcTri, LAND_W, LAND_H, mats);
+    // Warp the quad to BOTH a portrait and a landscape frame, each oriented by the quad's own long
+    // axis so the card isn't squished regardless of how it's rotated in the feed. We don't know the
+    // card's true orientation yet (Location cards are landscape, everything else portrait), so the
+    // ORB step matches each candidate against the frame for its stored orientation. All warp Mats
+    // route through the cleanup array so an exception can't leak wasm heap.
+    var srcP = srcTriForAspect(best, false);
+    var srcL = srcTriForAspect(best, true);
+    mats.push(srcP, srcL);
+    var portrait = warpTo(src, srcP, FLAT_W, FLAT_H, mats);
+    var landscape = warpTo(src, srcL, LAND_W, LAND_H, mats);
     return { portrait: portrait, landscape: landscape };
   } catch (e) {
     return null;
