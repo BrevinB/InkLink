@@ -14,6 +14,13 @@ interface Props {
   layout: RoomLayout;
   activePlayerId: string;
   onIdentify?: (video: HTMLVideoElement, clientX: number, clientY: number) => void;
+  onIdentifyRegion?: (
+    video: HTMLVideoElement,
+    c0x: number,
+    c0y: number,
+    c1x: number,
+    c1y: number,
+  ) => void;
 }
 
 const GRID_COLS: Record<number, string> = {
@@ -23,7 +30,7 @@ const GRID_COLS: Record<number, string> = {
   4: 'grid-cols-1 sm:grid-cols-2',
 };
 
-export function VideoGrid({ seats, layout, activePlayerId, onIdentify }: Props) {
+export function VideoGrid({ seats, layout, activePlayerId, onIdentify, onIdentifyRegion }: Props) {
   const [focusId, setFocusId] = useState<string>(activePlayerId);
 
   // Keep the focused seat valid: prefer an explicit pick, else the active-turn player, else first.
@@ -59,6 +66,7 @@ export function VideoGrid({ seats, layout, activePlayerId, onIdentify }: Props) 
             isActiveTurn={s.info.identity === activePlayerId}
             lore={s.lore}
             onIdentify={onIdentify}
+            onIdentifyRegion={onIdentifyRegion}
           />
         ))}
       </div>
@@ -77,6 +85,7 @@ export function VideoGrid({ seats, layout, activePlayerId, onIdentify }: Props) 
             isActiveTurn={focused.info.identity === activePlayerId}
             lore={focused.lore}
             onIdentify={onIdentify}
+            onIdentifyRegion={onIdentifyRegion}
           />
         )}
       </div>

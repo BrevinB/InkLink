@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { IdentifyResult } from '@inklink/shared';
 import { cards, sets, imageUrl } from '@inklink/card-data';
 import { buildCatalogIndex, type CatalogIndex } from './catalogIndex.js';
-import { identifyAt } from './pipeline.js';
+import { identifyAt, identifyRegion as identifyRegionFn } from './pipeline.js';
 import { warmCv } from './opencv.js';
 import { warmOcr } from './ocr.js';
 
@@ -39,6 +39,13 @@ export interface UseIdentify {
   isOpen: boolean;
   index: CatalogIndex | null;
   identify: (video: HTMLVideoElement, clientX: number, clientY: number) => Promise<void>;
+  identifyRegion: (
+    video: HTMLVideoElement,
+    c0x: number,
+    c0y: number,
+    c1x: number,
+    c1y: number,
+  ) => Promise<void>;
   selectAlternate: (cardId: string) => void;
   manualSelect: (cardId: string) => void;
   clear: () => void;
@@ -76,8 +83,8 @@ export function useIdentify(): UseIdentify {
     setHistory((prev) => [r, ...prev.filter((h) => h.cardId !== r.cardId)].slice(0, HISTORY_MAX));
   }, []);
 
-  const identify = useCallback(
-    async (video: HTMLVideoElement, clientX: number, clientY: number) => {
+  const run = useCallback(
+    async (work: (idx: CatalogIndex) => Promise<IdentifyResult | null>) => {
       if (busyRef.current) return;
       busyRef.current = true;
       setOpen(true);
@@ -85,7 +92,7 @@ export function useIdentify(): UseIdentify {
       try {
         const idx = await ensureIndex();
         setStatus('working');
-        const r = await identifyAt(video, clientX, clientY, idx);
+        const r = await work(idx);
         if (r) {
           setResult(r);
           setStatus('done');
@@ -102,6 +109,18 @@ export function useIdentify(): UseIdentify {
       }
     },
     [ensureIndex, pushHistory],
+  );
+
+  const identify = useCallback(
+    (video: HTMLVideoElement, clientX: number, clientY: number) =>
+      run((idx) => identifyAt(video, clientX, clientY, idx)),
+    [run],
+  );
+
+  const identifyRegion = useCallback(
+    (video: HTMLVideoElement, c0x: number, c0y: number, c1x: number, c1y: number) =>
+      run((idx) => identifyRegionFn(video, c0x, c0y, c1x, c1y, idx)),
+    [run],
   );
 
   const pick = useCallback(
@@ -136,6 +155,7 @@ export function useIdentify(): UseIdentify {
     isOpen,
     index,
     identify,
+    identifyRegion,
     selectAlternate,
     manualSelect,
     clear,

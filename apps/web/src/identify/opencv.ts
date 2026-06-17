@@ -126,7 +126,10 @@ function imageDataToCanvas(buf: ArrayBuffer, width: number, height: number): HTM
  * frames (ORB matches each candidate against its indexed orientation), or null if no card-shaped
  * quad is found (or the worker isn't ready yet).
  */
-export async function localizeAndFlatten(frame: GrabbedFrame): Promise<Flattened | null> {
+export async function localizeAndFlatten(
+  frame: GrabbedFrame,
+  maxAreaFrac?: number,
+): Promise<Flattened | null> {
   if (cvDisabled()) return null;
   const w = getWorker();
   // No per-frame waiting: the pipeline gates on cvReadyWithin() once per identify.
@@ -155,7 +158,7 @@ export async function localizeAndFlatten(frame: GrabbedFrame): Promise<Flattened
       }
     });
     w.postMessage(
-      { id, width: img.width, height: img.height, buf: img.data.buffer, x: frame.x, y: frame.y },
+      { id, width: img.width, height: img.height, buf: img.data.buffer, x: frame.x, y: frame.y, maxAreaFrac },
       [img.data.buffer],
     );
   });
@@ -192,7 +195,7 @@ export async function orbRerank(
       pending.delete(id);
       console.warn('[cv] orb rerank timed out');
       resolve(null);
-    }, 8_000);
+    }, 20_000);
     pending.set(id, (msg) => {
       clearTimeout(timer);
       resolve(msg.ranked ?? null);

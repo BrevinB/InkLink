@@ -16,6 +16,9 @@ export interface IdentifyInputs {
   gray?: Uint8Array | Uint8ClampedArray | number[];
   /** ORB re-rank of a pHash shortlist, sorted by good-match count (may be absent/empty). */
   orb?: OrbResult[] | null;
+  /** Drag-to-select: the user isolated the card, so surface the top ORB match + alternates to
+   *  confirm even when separation is loose, rather than abstaining to manual search. */
+  forgiving?: boolean;
 }
 
 type Source = 'number' | 'orb' | 'phash' | 'name';
@@ -61,11 +64,15 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
   const number = matchByNumber(index, inputs.ocrLines);
   const name = matchByName(index, inputs.ocrLines);
 
-  // ORB is the primary visual matcher when its data has loaded and it found a clear winner.
+  // ORB is the primary visual matcher when its data has loaded and it found a clear winner. In
+  // forgiving (drag-select) mode the bar drops: the user already isolated the card, so we surface
+  // the top match + alternates to confirm rather than abstaining.
   const orb = (inputs.orb ?? []).filter((o) => o.good > 0);
   const otop = orb[0];
   const osecond = orb[1];
-  if (otop && otop.good >= ORB_MIN_GOOD && otop.good >= ORB_SEP_RATIO * (osecond?.good ?? 0)) {
+  const minGood = inputs.forgiving ? 10 : ORB_MIN_GOOD;
+  const sepRatio = inputs.forgiving ? 1.12 : ORB_SEP_RATIO;
+  if (otop && otop.good >= minGood && otop.good >= sepRatio * (osecond?.good ?? 0)) {
     let confidence = orbConfidence(otop, osecond);
     // Corroboration from the readable collector number or OCR'd name lifts confidence to near-certain.
     if (number?.card.id === otop.cardId) confidence = Math.max(confidence, 0.98);

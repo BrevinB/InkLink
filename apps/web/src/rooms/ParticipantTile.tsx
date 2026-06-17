@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ConnectionQuality } from 'livekit-client';
 import type { ParticipantInfo } from '../lib/useLiveKitRoom.js';
 
@@ -19,7 +19,17 @@ interface Props {
   onClick?: () => void;
   /** Click-to-identify: fires with the tile's <video> and the click point. */
   onIdentify?: (video: HTMLVideoElement, clientX: number, clientY: number) => void;
+  /** Drag-to-select identify: fires with the dragged box (client coords) for hard-to-detect cards. */
+  onIdentifyRegion?: (
+    video: HTMLVideoElement,
+    c0x: number,
+    c0y: number,
+    c1x: number,
+    c1y: number,
+  ) => void;
 }
+
+const DRAG_THRESHOLD = 14; // px of movement before a press becomes a box-drag rather than a click
 
 /**
  * One participant's overhead feed: video + name label + turn dot. The <video> element is exposed
@@ -33,8 +43,12 @@ export function ParticipantTile({
   lore,
   onClick,
   onIdentify,
+  onIdentifyRegion,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const [dragRect, setDragRect] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -48,25 +62,71 @@ export function ParticipantTile({
 
   const hasVideo = !!info.videoTrack && !info.videoMuted;
   const canIdentify = !!onIdentify && hasVideo;
+  const canDrag = !!onIdentifyRegion && hasVideo;
 
-  function handleClick(e: React.MouseEvent) {
-    console.log('[tile] click', { canIdentify, hasVideo, hasOnIdentify: !!onIdentify, hasVideoRef: !!videoRef.current, videoTrack: !!info.videoTrack, videoMuted: info.videoMuted });
-    if (canIdentify && videoRef.current) onIdentify!(videoRef.current, e.clientX, e.clientY);
-    else onClick?.();
+  function onPointerDown(e: React.PointerEvent) {
+    if (!canIdentify && !canDrag) return;
+    dragStart.current = { x: e.clientX, y: e.clientY };
+  }
+
+  function onPointerMove(e: React.PointerEvent) {
+    const start = dragStart.current;
+    if (!start || !canDrag) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    const box = containerRef.current?.getBoundingClientRect();
+    if (!box) return;
+    setDragRect({
+      l: Math.min(start.x, e.clientX) - box.left,
+      t: Math.min(start.y, e.clientY) - box.top,
+      w: Math.abs(dx),
+      h: Math.abs(dy),
+    });
+  }
+
+  function onPointerUp(e: React.PointerEvent) {
+    const start = dragStart.current;
+    dragStart.current = null;
+    setDragRect(null);
+    if (!start) return;
+    const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    const video = videoRef.current;
+    if (!video) {
+      if (!canIdentify) onClick?.();
+      return;
+    }
+    if (moved >= DRAG_THRESHOLD && canDrag) {
+      onIdentifyRegion!(video, start.x, start.y, e.clientX, e.clientY);
+    } else if (canIdentify) {
+      onIdentify!(video, e.clientX, e.clientY);
+    } else {
+      onClick?.();
+    }
   }
 
   return (
     <div
-      onClick={handleClick}
-      className={`group relative h-full w-full overflow-hidden rounded-xl bg-ink-900 ring-1 ${
+      ref={containerRef}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerLeave={() => { dragStart.current = null; setDragRect(null); }}
+      className={`group relative h-full w-full select-none overflow-hidden rounded-xl bg-ink-900 ring-1 ${
         isActiveTurn ? 'ring-2 ring-lore' : 'ring-ink-700/60'
       } ${onClick || canIdentify ? 'cursor-pointer' : ''} ${canIdentify ? 'hover:ring-ink-500' : ''}`}
       data-identity={info.identity}
     >
       {canIdentify && (
         <div className="pointer-events-none absolute right-2 top-2 z-10 rounded-md bg-ink-950/70 px-2 py-1 text-[11px] text-ink-300/80 opacity-0 transition group-hover:opacity-100">
-          click a card to identify
+          click a card — or drag a box if it misses
         </div>
+      )}
+      {dragRect && (
+        <div
+          className="pointer-events-none absolute z-20 rounded-sm border-2 border-lore bg-lore/10"
+          style={{ left: dragRect.l, top: dragRect.t, width: dragRect.w, height: dragRect.h }}
+        />
       )}
       <video
         ref={videoRef}

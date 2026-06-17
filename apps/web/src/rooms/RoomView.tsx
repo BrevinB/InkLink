@@ -160,6 +160,9 @@ export function RoomView() {
             layout={layout}
             activePlayerId={activePlayerId}
             onIdentify={(video, x, y) => identifier.identify(video, x, y)}
+            onIdentifyRegion={(video, x0, y0, x1, y1) =>
+              identifier.identifyRegion(video, x0, y0, x1, y1)
+            }
           />
         )}
       </main>

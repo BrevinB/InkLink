@@ -5,7 +5,7 @@
 import type { IdentifyResult } from '@inklink/shared';
 import type { CatalogIndex } from './catalogIndex.js';
 import { fuse } from './fuse.js';
-import { grabFrame, type GrabbedFrame } from './grabFrame.js';
+import { grabFrame, grabRegion, type GrabbedFrame } from './grabFrame.js';
 import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten, orbRerank, type Flattened } from './opencv.js';
 import { LAND_H, LAND_W } from './cardGeometry.js';
 
@@ -90,6 +90,37 @@ export interface IdentifyOptions {
   gapMs?: number;
 }
 
+/** Shared tail: ORB re-rank (concurrent with OCR), then fuse into a result. When `matchAll`, ORB
+ *  scans the whole catalog (drag-select); otherwise a pHash shortlist bounds the work (one click). */
+async function matchFlattened(
+  flat: Flattened,
+  gray: Uint8Array,
+  index: CatalogIndex,
+  matchAll = false,
+): Promise<IdentifyResult | null> {
+  // Two-stage visual match: pHash shortlists candidates (cheap, wide recall), ORB re-ranks them by
+  // feature matches (robust to the photo-vs-scan gap). Runs concurrently with OCR. matchAll (drag-
+  // select) scans the whole catalog and surfaces the top match + alternates to confirm.
+  const shortlist = matchAll ? [] : queryPHash(gray, ORB_SHORTLIST).map((n) => n.cardId);
+  const orbPromise = orbRerank(flat, shortlist).catch(() => null);
+
+  let ocr: string[] = [];
+  try {
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('ocr timeout')), 10_000),
+    );
+    ocr = await Promise.race([ocrLines(flat.portrait), timeout]);
+  } catch (e) {
+    console.warn('[identify] OCR failed/timed out:', e);
+  }
+
+  const orb = await orbPromise;
+  console.log('[identify] ORB top:', orb?.slice(0, 4).map((o) => `${o.cardId}:${o.good}`).join('  ') ?? 'unavailable');
+  const result = fuse(index, { ocrLines: ocr, gray, orb, forgiving: matchAll });
+  console.log('[identify] fuse result:', result);
+  return result;
+}
+
 export async function identifyAt(
   video: HTMLVideoElement,
   clientX: number,
@@ -105,27 +136,42 @@ export async function identifyAt(
   if (frames.length === 0) return null;
   const best = frames.reduce((a, b) => (b.topDist < a.topDist ? b : a));
   console.log(`[identify] best frame topDist: ${best.topDist}`);
+  return matchFlattened(best.flat, best.gray, index);
+}
 
-  // Two-stage visual match: pHash shortlists candidates (cheap, wide recall), ORB re-ranks them by
-  // feature matches (robust to the photo-vs-scan gap). Runs concurrently with OCR.
-  const shortlist = queryPHash(best.gray, ORB_SHORTLIST).map((n) => n.cardId);
-  const orbPromise = orbRerank(best.flat, shortlist).catch(() => null);
+/** Stretch an entire canvas (a tight drag-selected region) into both orientation frames. */
+function wholeToFlattened(canvas: HTMLCanvasElement): Flattened {
+  const make = (w: number, h: number) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d')!.drawImage(canvas, 0, 0, w, h);
+    return c;
+  };
+  return { portrait: make(FLAT_W, FLAT_H), landscape: make(LAND_W, LAND_H) };
+}
 
-  let ocr: string[] = [];
-  try {
-    console.log('[identify] starting OCR…');
-    const timeout = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('ocr timeout')), 10_000),
-    );
-    ocr = await Promise.race([ocrLines(best.flat.portrait), timeout]);
-    console.log('[identify] OCR lines:', ocr);
-  } catch (e) {
-    console.warn('[identify] OCR failed/timed out:', e);
-  }
-
-  const orb = await orbPromise;
-  console.log('[identify] ORB top:', orb?.slice(0, 4).map((o) => `${o.cardId}:${o.good}`).join('  ') ?? 'unavailable');
-  const result = fuse(index, { ocrLines: ocr, gray: best.gray, orb });
-  console.log('[identify] fuse result:', result);
-  return result;
+/**
+ * Drag-to-select identify: the user dragged a box around a card. Crop it, try to localize the card
+ * quad *within* the box (perspective-correct angled cards), else use the whole box, then match.
+ * Robust where one-click auto-detect fails (small / clustered / steeply-angled cards).
+ */
+export async function identifyRegion(
+  video: HTMLVideoElement,
+  c0x: number,
+  c0y: number,
+  c1x: number,
+  c1y: number,
+  index: CatalogIndex,
+): Promise<IdentifyResult | null> {
+  await cvReadyWithin(4_000);
+  const region = grabRegion(video, c0x, c0y, c1x, c1y);
+  if (!region) return null;
+  // Localize the card within the box (high area cap — the card fills most of the crop), so an
+  // angled card is perspective-corrected; fall back to stretching the whole box.
+  const cvFlat = await localizeAndFlatten(region, 0.97).catch(() => null);
+  const flat = cvFlat ?? wholeToFlattened(region.canvas);
+  console.log(`[identify] region: ${cvFlat ? 'quad found in box' : 'using whole box'}`);
+  const gray = toGray32(flat.portrait);
+  return matchFlattened(flat, gray, index, true /* exhaustive ORB over the catalog */);
 }

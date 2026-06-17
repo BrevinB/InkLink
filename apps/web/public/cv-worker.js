@@ -87,8 +87,11 @@ function sideLen(a, b) {
 }
 
 // Localize the card under (cx, cy) and return a flattened FLAT_W x FLAT_H ImageData, or null.
-// Every cv.Mat is explicitly deleted (emscripten has no GC).
-function localizeAndFlatten(img, cx, cy) {
+// Every cv.Mat is explicitly deleted (emscripten has no GC). maxAreaFrac caps a quad's size vs the
+// frame: ~0.5 for a full feed (reject multi-card / playmat blobs), ~0.95 for a drag box (the card
+// is expected to fill most of the crop).
+function localizeAndFlatten(img, cx, cy, maxAreaFrac) {
+  var maxFrac = maxAreaFrac || 0.5;
   var src = cv.matFromImageData(img);
   var gray = new cv.Mat();
   var edges = new cv.Mat();
@@ -118,8 +121,9 @@ function localizeAndFlatten(img, cx, cy) {
       var c = contours.get(i);
       try {
         var cArea = cv.contourArea(c);
-        // Lower bound rejects noise; upper bound (50% of frame) rejects multi-card / playmat blobs.
-        if (cArea < imgArea * 0.01 || cArea > imgArea * 0.5) continue;
+        // Lower bound rejects noise; upper bound rejects multi-card / playmat blobs (full feed) but
+        // is relaxed for a drag box where the card fills most of the crop.
+        if (cArea < imgArea * 0.01 || cArea > imgArea * maxFrac) continue;
         var rect = cv.minAreaRect(c);
         var rectArea = rect.size.width * rect.size.height;
         if (!rectArea || cArea / rectArea < 0.8) continue;
@@ -238,8 +242,11 @@ function orbRerank(portraitImg, landscapeImg, shortlist) {
   var ranked = [];
   try {
     if (!qPortrait && !qLandscape) return [];
-    for (var i = 0; i < shortlist.length; i++) {
-      var cardId = shortlist[i];
+    // Empty shortlist => match the WHOLE catalog (drag-select: the user isolated the card, so a
+    // pHash prefilter that might drop it is skipped in favor of exhaustive ORB).
+    var ids = shortlist && shortlist.length ? shortlist : Object.keys(orbCards);
+    for (var i = 0; i < ids.length; i++) {
+      var cardId = ids[i];
       var entry = orbCards[cardId];
       if (!entry) continue;
       var land = entry[2] === 1;
@@ -280,7 +287,7 @@ self.onmessage = function (e) {
   var result = null;
   try {
     var img = new ImageData(new Uint8ClampedArray(req.buf), req.width, req.height);
-    result = localizeAndFlatten(img, req.x, req.y);
+    result = localizeAndFlatten(img, req.x, req.y, req.maxAreaFrac);
   } catch (err) {
     result = null;
   }

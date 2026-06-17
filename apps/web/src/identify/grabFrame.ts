@@ -36,3 +36,48 @@ export function grabFrame(video: HTMLVideoElement, clientX: number, clientY: num
   ctx.drawImage(video, 0, 0, vw, vh);
   return { canvas, x, y };
 }
+
+/** Map a client-space point to the video's intrinsic pixels (object-fit: cover aware). */
+function clientToVideo(video: HTMLVideoElement, clientX: number, clientY: number): { x: number; y: number } | null {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const rect = video.getBoundingClientRect();
+  const scale = Math.max(rect.width / vw, rect.height / vh);
+  const offsetX = (rect.width - vw * scale) / 2;
+  const offsetY = (rect.height - vh * scale) / 2;
+  return {
+    x: clamp((clientX - rect.left - offsetX) / scale, 0, vw),
+    y: clamp((clientY - rect.top - offsetY) / scale, 0, vh),
+  };
+}
+
+/**
+ * Crop a client-space rectangle (a drag selection over the video) to its own canvas in video
+ * pixels — the drag-to-select identify path. Returns the crop centered for downstream localization.
+ */
+export function grabRegion(
+  video: HTMLVideoElement,
+  c0x: number,
+  c0y: number,
+  c1x: number,
+  c1y: number,
+): GrabbedFrame | null {
+  const a = clientToVideo(video, c0x, c0y);
+  const b = clientToVideo(video, c1x, c1y);
+  if (!a || !b) return null;
+  const x0 = Math.min(a.x, b.x);
+  const y0 = Math.min(a.y, b.y);
+  const w = Math.abs(a.x - b.x);
+  const h = Math.abs(a.y - b.y);
+  if (w < 12 || h < 12) return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w);
+  canvas.height = Math.round(h);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  // drawImage straight from the video, cropping the source rect.
+  ctx.drawImage(video, x0, y0, w, h, 0, 0, canvas.width, canvas.height);
+  return { canvas, x: canvas.width / 2, y: canvas.height / 2 };
+}
