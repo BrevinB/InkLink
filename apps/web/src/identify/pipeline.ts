@@ -6,7 +6,8 @@ import type { IdentifyResult } from '@inklink/shared';
 import type { CatalogIndex } from './catalogIndex.js';
 import { fuse } from './fuse.js';
 import { grabFrame, type GrabbedFrame } from './grabFrame.js';
-import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten, orbRerank } from './opencv.js';
+import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten, orbRerank, type Flattened } from './opencv.js';
+import { LAND_H, LAND_W } from './cardGeometry.js';
 
 // pHash shortlist size handed to ORB re-rank. Generous: pHash recall on real photos puts the right
 // card as deep as ~rank 50 for clean flattens, and ORB re-rank of ~120 candidates is still fast.
@@ -34,22 +35,26 @@ function debugDumpFrame(frame: GrabbedFrame): void {
   }
 }
 
-/** Fallback when OpenCV finds no quad: take a centered, card-aspect region around the click. */
-function regionCrop(frame: GrabbedFrame): HTMLCanvasElement {
+/** Fallback when OpenCV finds no quad: take a centered, card-aspect region around the click, warped
+ *  into both orientation frames (degraded — no perspective correction — but lets ORB still try). */
+function regionCrop(frame: GrabbedFrame): Flattened {
   const fh = frame.canvas.height;
   const h = Math.min(fh * 0.5, frame.canvas.width / CARD_ASPECT);
   const w = h * CARD_ASPECT;
   const sx = Math.max(0, Math.min(frame.canvas.width - w, frame.x - w / 2));
   const sy = Math.max(0, Math.min(frame.canvas.height - h, frame.y - h / 2));
-  const out = document.createElement('canvas');
-  out.width = FLAT_W;
-  out.height = FLAT_H;
-  out.getContext('2d')!.drawImage(frame.canvas, sx, sy, w, h, 0, 0, FLAT_W, FLAT_H);
-  return out;
+  const make = (cw: number, ch: number) => {
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    c.getContext('2d')!.drawImage(frame.canvas, sx, sy, w, h, 0, 0, cw, ch);
+    return c;
+  };
+  return { portrait: make(FLAT_W, FLAT_H), landscape: make(LAND_W, LAND_H) };
 }
 
 interface FrameCandidate {
-  flat: HTMLCanvasElement;
+  flat: Flattened;
   gray: Uint8Array;
   topDist: number;
 }
@@ -70,7 +75,7 @@ async function sampleFrames(
       const cvFlat = await localizeAndFlatten(frame).catch((e) => { console.warn(`[identify] OpenCV failed frame ${i}:`, e); return null; });
       const flat = cvFlat ?? regionCrop(frame);
       console.log(`[identify] frame ${i}: ${cvFlat ? 'cv found card quad' : 'NO quad — crop fallback'}, running pHash…`);
-      const gray = toGray32(flat);
+      const gray = toGray32(flat.portrait);
       const nn = queryPHash(gray, 1);
       console.log(`[identify] frame ${i}: pHash topDist=${nn[0]?.distance ?? 64}`);
       out.push({ flat, gray, topDist: nn[0]?.distance ?? 64 });
@@ -112,7 +117,7 @@ export async function identifyAt(
     const timeout = new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('ocr timeout')), 10_000),
     );
-    ocr = await Promise.race([ocrLines(best.flat), timeout]);
+    ocr = await Promise.race([ocrLines(best.flat.portrait), timeout]);
     console.log('[identify] OCR lines:', ocr);
   } catch (e) {
     console.warn('[identify] OCR failed/timed out:', e);

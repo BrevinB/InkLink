@@ -8,7 +8,7 @@
 import cvUrl from '@techstark/opencv-js/dist/opencv.js?url';
 import orbBinUrl from '@inklink/phash/orb-descriptors?url';
 import orbIdxUrl from '@inklink/phash/orb-index?url';
-import { FLAT_H, FLAT_W } from './cardGeometry.js';
+import { FLAT_H, FLAT_W, LAND_H, LAND_W } from './cardGeometry.js';
 import type { GrabbedFrame } from './grabFrame.js';
 
 export { CARD_ASPECT, FLAT_H, FLAT_W } from './cardGeometry.js';
@@ -16,6 +16,13 @@ export { CARD_ASPECT, FLAT_H, FLAT_W } from './cardGeometry.js';
 export interface OrbResult {
   cardId: string;
   good: number;
+}
+
+/** A localized card warped to both orientations: portrait for normal cards, landscape for
+ *  Location cards. ORB matches each candidate against the orientation it was indexed in. */
+export interface Flattened {
+  portrait: HTMLCanvasElement;
+  landscape: HTMLCanvasElement;
 }
 
 /** Debug kill-switch: `localStorage.setItem('inklink.nocv','1')` skips OpenCV entirely and the
@@ -35,6 +42,9 @@ interface WorkerReply {
   buf?: ArrayBuffer | null;
   width?: number;
   height?: number;
+  landBuf?: ArrayBuffer | null;
+  landWidth?: number;
+  landHeight?: number;
   ranked?: OrbResult[] | null;
 }
 
@@ -52,7 +62,7 @@ function getWorker(): Worker {
   if (!worker) {
     console.log('[cv] starting OpenCV worker (wasm compiles off the UI thread)…');
     const q =
-      `/cv-worker.js?cv=${encodeURIComponent(cvUrl)}&w=${FLAT_W}&h=${FLAT_H}` +
+      `/cv-worker.js?cv=${encodeURIComponent(cvUrl)}&w=${FLAT_W}&h=${FLAT_H}&lw=${LAND_W}&lh=${LAND_H}` +
       `&orbBin=${encodeURIComponent(orbBinUrl)}&orbIdx=${encodeURIComponent(orbIdxUrl)}`;
     worker = new Worker(q);
     worker.onmessage = (e: MessageEvent) => {
@@ -103,11 +113,20 @@ export async function cvReadyWithin(maxMs: number): Promise<boolean> {
   return workerReady;
 }
 
+function imageDataToCanvas(buf: ArrayBuffer, width: number, height: number): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  out.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(buf), width, height), 0, 0);
+  return out;
+}
+
 /**
- * Localize the card under (frame.x, frame.y) and return a flattened FLAT_W x FLAT_H canvas, or
- * null if no card-shaped quad is found (or the worker isn't ready yet).
+ * Localize the card under (frame.x, frame.y) and return it warped to BOTH portrait and landscape
+ * frames (ORB matches each candidate against its indexed orientation), or null if no card-shaped
+ * quad is found (or the worker isn't ready yet).
  */
-export async function localizeAndFlatten(frame: GrabbedFrame): Promise<HTMLCanvasElement | null> {
+export async function localizeAndFlatten(frame: GrabbedFrame): Promise<Flattened | null> {
   if (cvDisabled()) return null;
   const w = getWorker();
   // No per-frame waiting: the pipeline gates on cvReadyWithin() once per identify.
@@ -118,7 +137,7 @@ export async function localizeAndFlatten(frame: GrabbedFrame): Promise<HTMLCanva
   const img = ctx.getImageData(0, 0, frame.canvas.width, frame.canvas.height);
 
   const id = nextId++;
-  const result = await new Promise<ImageData | null>((resolve) => {
+  return new Promise<Flattened | null>((resolve) => {
     const timer = setTimeout(() => {
       pending.delete(id);
       console.warn('[cv] localize timed out');
@@ -126,24 +145,20 @@ export async function localizeAndFlatten(frame: GrabbedFrame): Promise<HTMLCanva
     }, 8_000);
     pending.set(id, (msg) => {
       clearTimeout(timer);
-      resolve(
-        msg.buf && msg.width && msg.height
-          ? new ImageData(new Uint8ClampedArray(msg.buf), msg.width, msg.height)
-          : null,
-      );
+      if (msg.buf && msg.width && msg.height && msg.landBuf && msg.landWidth && msg.landHeight) {
+        resolve({
+          portrait: imageDataToCanvas(msg.buf, msg.width, msg.height),
+          landscape: imageDataToCanvas(msg.landBuf, msg.landWidth, msg.landHeight),
+        });
+      } else {
+        resolve(null);
+      }
     });
     w.postMessage(
       { id, width: img.width, height: img.height, buf: img.data.buffer, x: frame.x, y: frame.y },
       [img.data.buffer],
     );
   });
-
-  if (!result) return null;
-  const out = document.createElement('canvas');
-  out.width = result.width;
-  out.height = result.height;
-  out.getContext('2d')!.putImageData(result, 0, 0);
-  return out;
 }
 
 /** True once the ORB descriptor blob has loaded in the worker. */
@@ -151,20 +166,25 @@ export function orbReadyNow(): boolean {
   return orbReady;
 }
 
+function canvasImageData(canvas: HTMLCanvasElement): ImageData | null {
+  const ctx = canvas.getContext('2d');
+  return ctx ? ctx.getImageData(0, 0, canvas.width, canvas.height) : null;
+}
+
 /**
  * Re-rank a pHash shortlist of cardIds by ORB feature matches against the flattened card. The
- * heavy lifting is in the worker; this ships the flatten over and returns [{cardId, good}] sorted
- * by match count. Returns null if ORB data isn't loaded or the worker isn't ready.
+ * heavy lifting is in the worker; this ships both orientation flattens over and returns
+ * [{cardId, good}] sorted by match count. Returns null if ORB data isn't loaded or worker not ready.
  */
 export async function orbRerank(
-  flat: HTMLCanvasElement,
+  flat: Flattened,
   shortlist: string[],
 ): Promise<OrbResult[] | null> {
   if (cvDisabled() || !workerReady || !orbReady) return null;
   const w = getWorker();
-  const ctx = flat.getContext('2d');
-  if (!ctx) return null;
-  const img = ctx.getImageData(0, 0, flat.width, flat.height);
+  const p = canvasImageData(flat.portrait);
+  const l = canvasImageData(flat.landscape);
+  if (!p || !l) return null;
 
   const id = nextId++;
   return new Promise<OrbResult[] | null>((resolve) => {
@@ -178,8 +198,14 @@ export async function orbRerank(
       resolve(msg.ranked ?? null);
     });
     w.postMessage(
-      { id, kind: 'orb', width: img.width, height: img.height, buf: img.data.buffer, shortlist },
-      [img.data.buffer],
+      {
+        id,
+        kind: 'orb',
+        width: p.width, height: p.height, buf: p.data.buffer,
+        landWidth: l.width, landHeight: l.height, landBuf: l.data.buffer,
+        shortlist,
+      },
+      [p.data.buffer, l.data.buffer],
     );
   });
 }

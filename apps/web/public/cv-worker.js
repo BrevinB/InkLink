@@ -14,6 +14,8 @@
 var params = new URLSearchParams(self.location.search);
 var FLAT_W = parseInt(params.get('w'), 10);
 var FLAT_H = parseInt(params.get('h'), 10);
+var LAND_W = parseInt(params.get('lw'), 10);
+var LAND_H = parseInt(params.get('lh'), 10);
 
 // ORB re-rank state: descriptor blob + per-card [rowOffset,rowCount] map, fetched lazily.
 var ORB_BYTES = 32;
@@ -146,19 +148,17 @@ function localizeAndFlatten(img, cx, cy) {
 
     if (!best) return null;
 
-    // Route all warp Mats through the cleanup array so an exception in getPerspectiveTransform/
-    // warpPerspective can't leak wasm heap.
+    // Warp the same quad to BOTH a portrait and a landscape frame. We don't know the card's true
+    // orientation yet (Location cards are landscape, everything else portrait), so the ORB step
+    // matches each candidate against the frame for its stored orientation. All warp Mats route
+    // through the cleanup array so an exception can't leak wasm heap.
     var srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
       best[0].x, best[0].y, best[1].x, best[1].y, best[2].x, best[2].y, best[3].x, best[3].y,
     ]);
-    var dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, FLAT_W, 0, FLAT_W, FLAT_H, 0, FLAT_H]);
-    var M = cv.getPerspectiveTransform(srcTri, dstTri);
-    var dst = new cv.Mat();
-    mats.push(srcTri, dstTri, M, dst);
-    cv.warpPerspective(src, dst, M, new cv.Size(FLAT_W, FLAT_H));
-
-    // src came from ImageData, so dst is RGBA — copy it out of the wasm heap.
-    return new ImageData(new Uint8ClampedArray(dst.data), FLAT_W, FLAT_H);
+    mats.push(srcTri);
+    var portrait = warpTo(src, srcTri, FLAT_W, FLAT_H, mats);
+    var landscape = warpTo(src, srcTri, LAND_W, LAND_H, mats);
+    return { portrait: portrait, landscape: landscape };
   } catch (e) {
     return null;
   } finally {
@@ -172,57 +172,88 @@ function localizeAndFlatten(img, cx, cy) {
   }
 }
 
+// Warp the quad (srcTri) to a w x h frame; returns RGBA ImageData copied out of the wasm heap.
+function warpTo(src, srcTri, w, h, mats) {
+  var dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w, 0, w, h, 0, h]);
+  var M = cv.getPerspectiveTransform(srcTri, dstTri);
+  var dst = new cv.Mat();
+  mats.push(dstTri, M, dst);
+  cv.warpPerspective(src, dst, M, new cv.Size(w, h));
+  return new ImageData(new Uint8ClampedArray(dst.data), w, h);
+}
+
+// Compute ORB descriptors for one flattened ImageData (or null). Caller owns deletion of the Mat.
+function describeFlat(img) {
+  if (!img) return null;
+  var src = cv.matFromImageData(img);
+  var gray = new cv.Mat();
+  var kp = new cv.KeyPointVector();
+  var des = new cv.Mat();
+  var mask = new cv.Mat();
+  try {
+    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+    orbDetector.detectAndCompute(gray, mask, kp, des);
+    return des.rows >= 8 ? des : (des.delete(), null);
+  } catch (e) {
+    des.delete();
+    return null;
+  } finally {
+    src.delete();
+    gray.delete();
+    kp.delete();
+    mask.delete();
+  }
+}
+
+function countGood(qdes, rowOff, rows) {
+  var tdes = new cv.Mat(rows, ORB_BYTES, cv.CV_8U);
+  tdes.data.set(orbBlob.subarray(rowOff * ORB_BYTES, (rowOff + rows) * ORB_BYTES));
+  var matches = new cv.DMatchVectorVector();
+  var good = 0;
+  try {
+    orbMatcher.knnMatch(qdes, tdes, matches, 2);
+    for (var m = 0; m < matches.size(); m++) {
+      var pair = matches.get(m);
+      if (pair.size() >= 2 && pair.get(0).distance < 0.75 * pair.get(1).distance) good++;
+      pair.delete();
+    }
+  } finally {
+    matches.delete();
+    tdes.delete();
+  }
+  return good;
+}
+
 // Re-rank a pHash shortlist by ORB feature matches against the flattened card. ORB survives the
 // photo-vs-scan domain gap that wrecks pHash: the right card lands ~5-10x the good-match count of
-// any wrong one. Returns [{cardId, good}] sorted desc, or null if ORB data isn't loaded yet.
-function orbRerank(img, shortlist) {
+// any wrong one. Each candidate is matched against the query flatten for ITS stored orientation
+// (portrait, or landscape for Location cards). Returns [{cardId, good}] sorted desc, or null.
+function orbRerank(portraitImg, landscapeImg, shortlist) {
   if (!orbBlob || !orbCards) return null;
   if (!orbDetector) orbDetector = new cv.ORB(500);
   if (!orbMatcher) orbMatcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
 
-  var src = cv.matFromImageData(img);
-  var gray = new cv.Mat();
-  var qkp = new cv.KeyPointVector();
-  var qdes = new cv.Mat();
-  var qmask = new cv.Mat();
+  var qPortrait = describeFlat(portraitImg);
+  var qLandscape = describeFlat(landscapeImg);
   var ranked = [];
   try {
-    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-    orbDetector.detectAndCompute(gray, qmask, qkp, qdes);
-    if (qdes.rows < 8) return []; // too few features to judge
+    if (!qPortrait && !qLandscape) return [];
     for (var i = 0; i < shortlist.length; i++) {
       var cardId = shortlist[i];
       var entry = orbCards[cardId];
       if (!entry) continue;
-      var rowOff = entry[0];
-      var rows = entry[1];
-      var tdes = new cv.Mat(rows, ORB_BYTES, cv.CV_8U);
-      tdes.data.set(orbBlob.subarray(rowOff * ORB_BYTES, (rowOff + rows) * ORB_BYTES));
-      var matches = new cv.DMatchVectorVector();
-      var good = 0;
-      try {
-        orbMatcher.knnMatch(qdes, tdes, matches, 2);
-        for (var m = 0; m < matches.size(); m++) {
-          var pair = matches.get(m);
-          if (pair.size() >= 2 && pair.get(0).distance < 0.75 * pair.get(1).distance) good++;
-          pair.delete();
-        }
-      } finally {
-        matches.delete();
-        tdes.delete();
-      }
-      ranked.push({ cardId: cardId, good: good });
+      var land = entry[2] === 1;
+      var qdes = land ? qLandscape : qPortrait;
+      if (!qdes) continue;
+      ranked.push({ cardId: cardId, good: countGood(qdes, entry[0], entry[1]) });
     }
     ranked.sort(function (a, b) { return b.good - a.good; });
     return ranked;
   } catch (err) {
     return [];
   } finally {
-    src.delete();
-    gray.delete();
-    qkp.delete();
-    qdes.delete();
-    qmask.delete();
+    if (qPortrait) qPortrait.delete();
+    if (qLandscape) qLandscape.delete();
   }
 }
 
@@ -236,8 +267,9 @@ self.onmessage = function (e) {
   if (req.kind === 'orb') {
     var ranked = null;
     try {
-      var oimg = new ImageData(new Uint8ClampedArray(req.buf), req.width, req.height);
-      ranked = orbRerank(oimg, req.shortlist);
+      var pimg = req.buf ? new ImageData(new Uint8ClampedArray(req.buf), req.width, req.height) : null;
+      var limg = req.landBuf ? new ImageData(new Uint8ClampedArray(req.landBuf), req.landWidth, req.landHeight) : null;
+      ranked = orbRerank(pimg, limg, req.shortlist);
     } catch (err) {
       ranked = [];
     }
@@ -253,9 +285,14 @@ self.onmessage = function (e) {
     result = null;
   }
   if (result) {
+    var p = result.portrait, l = result.landscape;
     self.postMessage(
-      { id: req.id, buf: result.data.buffer, width: result.width, height: result.height },
-      [result.data.buffer],
+      {
+        id: req.id,
+        buf: p.data.buffer, width: p.width, height: p.height,
+        landBuf: l.data.buffer, landWidth: l.width, landHeight: l.height,
+      },
+      [p.data.buffer, l.data.buffer],
     );
   } else {
     self.postMessage({ id: req.id, buf: null });

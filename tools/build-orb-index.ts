@@ -23,9 +23,12 @@ const LEGACY_ROOT =
   process.env.LEGACY_ROOT || '/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper';
 const IMG_ROOT = join(LEGACY_ROOT, 'Resources', 'CardImages');
 
-// Must match cv-worker.js FLAT_W/FLAT_H and the runtime keypoint budget.
+// Must match apps/web/src/identify/cardGeometry.ts. Most cards are portrait; Location cards are
+// landscape and get descriptors from a landscape flatten (orientation tagged per card in the index).
 const FLAT_W = 350;
 const FLAT_H = 489;
+const LAND_W = 489;
+const LAND_H = 350;
 // Catalog keypoint budget: trades descriptor-blob size (KEYPOINTS x 32 bytes x ~2331 cards) against
 // match discrimination. 150 keeps the right card well clear of the noise floor while holding the
 // shipped blob near ~11MB (lazy-loaded once, alongside the OpenCV chunk).
@@ -36,6 +39,10 @@ const manifest = JSON.parse(
 ) as {
   images: Record<string, { hasLocal: boolean; localDir?: string; localFile?: string }>;
 };
+const catalog = JSON.parse(
+  readFileSync(join(REPO, 'packages/card-data/src/generated/catalog.json'), 'utf8'),
+) as { cards: Array<{ id: string; type?: string }> };
+const isLocation = new Map(catalog.cards.map((c) => [c.id, c.type === 'Location']));
 
 function ready(): Promise<void> {
   return new Promise((res) => {
@@ -49,8 +56,10 @@ async function main() {
   const orb = new cv.ORB(KEYPOINTS);
   const ids = Object.keys(manifest.images);
   const chunks: Buffer[] = [];
-  const indexMap: Record<string, [number, number]> = {};
+  // [rowOffset, rowCount, land] — land=1 means descriptors come from a landscape flatten.
+  const indexMap: Record<string, [number, number, number]> = {};
   let rowOffset = 0;
+  let locations = 0;
   let hashed = 0;
   let skipped = 0;
   let failed = 0;
@@ -64,14 +73,17 @@ async function main() {
       continue;
     }
     const path = join(IMG_ROOT, m.localDir, m.localFile);
+    const land = isLocation.get(cardId) === true;
+    const w = land ? LAND_W : FLAT_W;
+    const h = land ? LAND_H : FLAT_H;
     let mat: any, des: any, kp: any, mask: any;
     try {
       const { data } = await sharp(path)
-        .resize(FLAT_W, FLAT_H, { fit: 'fill' })
+        .resize(w, h, { fit: 'fill' })
         .grayscale()
         .raw()
-        .toBuffer({ resolveWithObject: true }); // 1 channel, FLAT_W*FLAT_H bytes
-      mat = new cv.Mat(FLAT_H, FLAT_W, cv.CV_8UC1);
+        .toBuffer({ resolveWithObject: true }); // 1 channel, w*h bytes
+      mat = new cv.Mat(h, w, cv.CV_8UC1);
       mat.data.set(data);
       des = new cv.Mat();
       kp = new cv.KeyPointVector();
@@ -82,9 +94,10 @@ async function main() {
         // des is CV_8U, rows x 32. Copy its bytes.
         const bytes = Buffer.from(des.data.slice(0, rows * 32));
         chunks.push(bytes);
-        indexMap[cardId] = [rowOffset, rows];
+        indexMap[cardId] = [rowOffset, rows, land ? 1 : 0];
         rowOffset += rows;
         hashed++;
+        if (land) locations++;
       } else {
         skipped++;
       }
@@ -110,6 +123,8 @@ async function main() {
       keypoints: KEYPOINTS,
       flatW: FLAT_W,
       flatH: FLAT_H,
+      landW: LAND_W,
+      landH: LAND_H,
       descriptorBytes: 32,
       totalRows: rowOffset,
       count: hashed,
@@ -117,7 +132,7 @@ async function main() {
     }),
   );
   console.log(
-    `\n✓ ORB index: ${hashed} cards, ${rowOffset} descriptors, ${(blob.length / 1e6).toFixed(1)}MB`,
+    `\n✓ ORB index: ${hashed} cards (${locations} landscape locations), ${rowOffset} descriptors, ${(blob.length / 1e6).toFixed(1)}MB`,
   );
   console.log(`  ${skipped} skipped (no image / no features), ${failed} failed`);
   console.log(`  output: ${join(outDir, 'orb-descriptors.bin')} + orb-index.json`);
