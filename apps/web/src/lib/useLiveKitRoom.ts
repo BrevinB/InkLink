@@ -7,6 +7,7 @@ import {
   ConnectionState,
   type Participant,
   type RemoteTrack,
+  RemoteTrackPublication,
   Room,
   RoomEvent,
   Track,
@@ -20,6 +21,9 @@ export interface ParticipantInfo {
   videoTrack: Track | undefined;
   videoMuted: boolean;
   quality: ConnectionQuality;
+  /** Request full-resolution delivery of this (remote) feed — adaptiveStream otherwise sends a
+   *  layer sized to the small grid tile, which is too low-res to recognize cards. No-op for local. */
+  boostQuality?: () => void;
 }
 
 export interface LiveKitConnectOptions {
@@ -49,6 +53,19 @@ function snapshot(room: Room): ParticipantInfo[] {
   ];
   for (const rp of room.remoteParticipants.values()) {
     const rc = cameraOf(rp);
+    const pub = rp.getTrackPublication(Track.Source.Camera);
+    const boostQuality =
+      pub instanceof RemoteTrackPublication
+        ? () => {
+            try {
+              // Override adaptiveStream's element-size heuristic: ask for the full publish size so
+              // the highest simulcast layer is delivered for recognition.
+              pub.setVideoDimensions({ width: 1920, height: 1080 });
+            } catch {
+              /* SDK shape drift — non-fatal */
+            }
+          }
+        : undefined;
     list.push({
       identity: rp.identity,
       name: rp.name || rp.identity,
@@ -56,6 +73,7 @@ function snapshot(room: Room): ParticipantInfo[] {
       videoTrack: rc.track,
       videoMuted: rc.muted,
       quality: rp.connectionQuality,
+      boostQuality,
     });
   }
   return list;
@@ -122,11 +140,15 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
       try {
         await room.connect(opts.url, opts.token);
         if (cancelled) return;
+        // Capture at 1080p, not 720p: card recognition matches art features, and resolution is the
+        // single biggest accuracy lever for the common across-the-table webcam (a card that's ~125px
+        // at 720p is ~190px at 1080p — the difference between unrecognizable and recognizable). The
+        // browser caps to the camera's real max if it can't do 1080p.
         await room.localParticipant.setCameraEnabled(
           true,
           opts.deviceId
-            ? { deviceId: opts.deviceId, resolution: VideoPresets.h720.resolution }
-            : { resolution: VideoPresets.h720.resolution },
+            ? { deviceId: opts.deviceId, resolution: VideoPresets.h1080.resolution }
+            : { resolution: VideoPresets.h1080.resolution },
         );
         if (cancelled) return;
         update();

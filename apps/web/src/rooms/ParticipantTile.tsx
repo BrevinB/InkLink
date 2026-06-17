@@ -67,6 +67,8 @@ export function ParticipantTile({
   function onPointerDown(e: React.PointerEvent) {
     if (!canIdentify && !canDrag) return;
     dragStart.current = { x: e.clientX, y: e.clientY };
+    // Ask for full-res delivery now so the high layer is arriving by the time frames are sampled.
+    info.boostQuality?.();
   }
 
   function onPointerMove(e: React.PointerEvent) {
