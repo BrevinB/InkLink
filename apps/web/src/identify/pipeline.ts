@@ -6,7 +6,11 @@ import type { IdentifyResult } from '@inklink/shared';
 import type { CatalogIndex } from './catalogIndex.js';
 import { fuse } from './fuse.js';
 import { grabFrame, type GrabbedFrame } from './grabFrame.js';
-import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten } from './opencv.js';
+import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten, orbRerank } from './opencv.js';
+
+// pHash shortlist size handed to ORB re-rank. Generous: pHash recall on real photos puts the right
+// card as deep as ~rank 50 for clean flattens, and ORB re-rank of ~120 candidates is still fast.
+const ORB_SHORTLIST = 120;
 import { ocrLines } from './ocr.js';
 import { toGray32 } from './canvasGray.js';
 import { queryPHash } from './phashMatch.js';
@@ -96,6 +100,12 @@ export async function identifyAt(
   if (frames.length === 0) return null;
   const best = frames.reduce((a, b) => (b.topDist < a.topDist ? b : a));
   console.log(`[identify] best frame topDist: ${best.topDist}`);
+
+  // Two-stage visual match: pHash shortlists candidates (cheap, wide recall), ORB re-ranks them by
+  // feature matches (robust to the photo-vs-scan gap). Runs concurrently with OCR.
+  const shortlist = queryPHash(best.gray, ORB_SHORTLIST).map((n) => n.cardId);
+  const orbPromise = orbRerank(best.flat, shortlist).catch(() => null);
+
   let ocr: string[] = [];
   try {
     console.log('[identify] starting OCR…');
@@ -107,7 +117,10 @@ export async function identifyAt(
   } catch (e) {
     console.warn('[identify] OCR failed/timed out:', e);
   }
-  const result = fuse(index, { ocrLines: ocr, gray: best.gray });
+
+  const orb = await orbPromise;
+  console.log('[identify] ORB top:', orb?.slice(0, 4).map((o) => `${o.cardId}:${o.good}`).join('  ') ?? 'unavailable');
+  const result = fuse(index, { ocrLines: ocr, gray: best.gray, orb });
   console.log('[identify] fuse result:', result);
   return result;
 }

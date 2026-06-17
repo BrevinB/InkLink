@@ -6,6 +6,7 @@ import { ManualSearch } from './ManualSearch.js';
 
 const SOURCE_LABEL: Record<string, string> = {
   number: 'matched by card number',
+  orb: 'matched by image',
   phash: 'matched by image',
   name: 'matched by name',
   manual: 'you picked this',

@@ -5,25 +5,53 @@
 //      browser we tried), so it must be loaded RAW via importScripts, which needs a classic
 //      worker that no bundler touches. Raw load initializes in <1s.
 // The opencv asset URL and flat dimensions arrive as query params (single source of truth stays
-// in cardGeometry.ts). Protocol matches opencv.ts: {id,width,height,buf,x,y} in;
-// {type:'ready'} once, then {id, buf|null, width?, height?} per request.
+// in cardGeometry.ts). Protocol matches opencv.ts:
+//   localize: {id,width,height,buf,x,y} in -> {id, buf|null, width?, height?}
+//   orb     : {id,kind:'orb',width,height,buf,shortlist:[cardId]} in -> {id, ranked:[{cardId,good}]}
+// {type:'ready'} fires once cv is up (localize usable); ORB descriptors stream in lazily after.
 /* global cv */
 
 var params = new URLSearchParams(self.location.search);
 var FLAT_W = parseInt(params.get('w'), 10);
 var FLAT_H = parseInt(params.get('h'), 10);
 
+// ORB re-rank state: descriptor blob + per-card [rowOffset,rowCount] map, fetched lazily.
+var ORB_BYTES = 32;
+var orbBlob = null; // Uint8Array of all concatenated descriptors
+var orbCards = null; // { cardId: [rowOffset, rowCount] }
+var orbDetector = null;
+var orbMatcher = null;
+
+function loadOrbData() {
+  var idxUrl = params.get('orbIdx');
+  var binUrl = params.get('orbBin');
+  if (!idxUrl || !binUrl) return;
+  fetch(idxUrl)
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      orbCards = j.cards;
+      return fetch(binUrl);
+    })
+    .then(function (r) { return r.arrayBuffer(); })
+    .then(function (buf) {
+      orbBlob = new Uint8Array(buf);
+      self.postMessage({ type: 'orb-ready' });
+    })
+    .catch(function (e) { self.postMessage({ type: 'orb-error', message: String(e) }); });
+}
+
 var ready = false;
 try {
   importScripts(params.get('cv'));
-  if (typeof cv !== 'undefined' && cv && cv.Mat) {
+  function onCvReady() {
     ready = true;
     self.postMessage({ type: 'ready' });
+    loadOrbData();
+  }
+  if (typeof cv !== 'undefined' && cv && cv.Mat) {
+    onCvReady();
   } else if (typeof cv !== 'undefined' && cv) {
-    cv.onRuntimeInitialized = function () {
-      ready = true;
-      self.postMessage({ type: 'ready' });
-    };
+    cv.onRuntimeInitialized = onCvReady;
   } else {
     self.postMessage({ type: 'init-error', message: 'importScripts succeeded but no cv global' });
   }
@@ -88,7 +116,8 @@ function localizeAndFlatten(img, cx, cy) {
       var c = contours.get(i);
       try {
         var cArea = cv.contourArea(c);
-        if (cArea < imgArea * 0.01) continue;
+        // Lower bound rejects noise; upper bound (50% of frame) rejects multi-card / playmat blobs.
+        if (cArea < imgArea * 0.01 || cArea > imgArea * 0.5) continue;
         var rect = cv.minAreaRect(c);
         var rectArea = rect.size.width * rect.size.height;
         if (!rectArea || cArea / rectArea < 0.8) continue;
@@ -103,7 +132,9 @@ function localizeAndFlatten(img, cx, cy) {
         // Orientation-independent: minAreaRect reports w/h in arbitrary order, so a portrait card
         // can come back "landscape". Lorcana cards are 63x88 -> 0.716; accept 0.55..0.9 with skew.
         var aspect = Math.min(w, h) / Math.max(w, h);
-        // pick tightest card-aspect quad over the click
+        // Pick the tightest (smallest) card-aspect quad over the click — the single card under the
+        // finger, not a multi-card blob. ORB then confirms identity, so an occasional sub-region
+        // crop yields a low-confidence miss rather than a wrong card.
         if (aspect > 0.55 && aspect < 0.9 && pointInQuad(cx, cy, pts) && rectArea < bestArea) {
           best = corners;
           bestArea = rectArea;
@@ -141,12 +172,79 @@ function localizeAndFlatten(img, cx, cy) {
   }
 }
 
+// Re-rank a pHash shortlist by ORB feature matches against the flattened card. ORB survives the
+// photo-vs-scan domain gap that wrecks pHash: the right card lands ~5-10x the good-match count of
+// any wrong one. Returns [{cardId, good}] sorted desc, or null if ORB data isn't loaded yet.
+function orbRerank(img, shortlist) {
+  if (!orbBlob || !orbCards) return null;
+  if (!orbDetector) orbDetector = new cv.ORB(500);
+  if (!orbMatcher) orbMatcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
+
+  var src = cv.matFromImageData(img);
+  var gray = new cv.Mat();
+  var qkp = new cv.KeyPointVector();
+  var qdes = new cv.Mat();
+  var qmask = new cv.Mat();
+  var ranked = [];
+  try {
+    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+    orbDetector.detectAndCompute(gray, qmask, qkp, qdes);
+    if (qdes.rows < 8) return []; // too few features to judge
+    for (var i = 0; i < shortlist.length; i++) {
+      var cardId = shortlist[i];
+      var entry = orbCards[cardId];
+      if (!entry) continue;
+      var rowOff = entry[0];
+      var rows = entry[1];
+      var tdes = new cv.Mat(rows, ORB_BYTES, cv.CV_8U);
+      tdes.data.set(orbBlob.subarray(rowOff * ORB_BYTES, (rowOff + rows) * ORB_BYTES));
+      var matches = new cv.DMatchVectorVector();
+      var good = 0;
+      try {
+        orbMatcher.knnMatch(qdes, tdes, matches, 2);
+        for (var m = 0; m < matches.size(); m++) {
+          var pair = matches.get(m);
+          if (pair.size() >= 2 && pair.get(0).distance < 0.75 * pair.get(1).distance) good++;
+          pair.delete();
+        }
+      } finally {
+        matches.delete();
+        tdes.delete();
+      }
+      ranked.push({ cardId: cardId, good: good });
+    }
+    ranked.sort(function (a, b) { return b.good - a.good; });
+    return ranked;
+  } catch (err) {
+    return [];
+  } finally {
+    src.delete();
+    gray.delete();
+    qkp.delete();
+    qdes.delete();
+    qmask.delete();
+  }
+}
+
 self.onmessage = function (e) {
   var req = e.data;
   if (!ready) {
-    self.postMessage({ id: req.id, buf: null });
+    self.postMessage(req.kind === 'orb' ? { id: req.id, ranked: null } : { id: req.id, buf: null });
     return;
   }
+
+  if (req.kind === 'orb') {
+    var ranked = null;
+    try {
+      var oimg = new ImageData(new Uint8ClampedArray(req.buf), req.width, req.height);
+      ranked = orbRerank(oimg, req.shortlist);
+    } catch (err) {
+      ranked = [];
+    }
+    self.postMessage({ id: req.id, ranked: ranked });
+    return;
+  }
+
   var result = null;
   try {
     var img = new ImageData(new Uint8ClampedArray(req.buf), req.width, req.height);

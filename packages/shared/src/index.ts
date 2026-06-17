@@ -46,8 +46,8 @@ export const IdentifyResultSchema = z.object({
   imageUrl: z.string(),
   /** When top candidates are close, surface these instead of guessing. */
   alternates: z.array(IdentifyAlternateSchema).default([]),
-  /** How the match was reached: collector-number > pHash > name OCR > manual. */
-  source: z.enum(['number', 'phash', 'name', 'manual']).optional(),
+  /** How the match was reached: collector-number > ORB features > pHash > name OCR > manual. */
+  source: z.enum(['number', 'orb', 'phash', 'name', 'manual']).optional(),
 });
 export type IdentifyResult = z.infer<typeof IdentifyResultSchema>;
 

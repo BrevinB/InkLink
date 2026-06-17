@@ -6,10 +6,17 @@
 // Returns null on any failure or while the worker is still warming — the pipeline falls back to
 // a centered crop.
 import cvUrl from '@techstark/opencv-js/dist/opencv.js?url';
+import orbBinUrl from '@inklink/phash/orb-descriptors?url';
+import orbIdxUrl from '@inklink/phash/orb-index?url';
 import { FLAT_H, FLAT_W } from './cardGeometry.js';
 import type { GrabbedFrame } from './grabFrame.js';
 
 export { CARD_ASPECT, FLAT_H, FLAT_W } from './cardGeometry.js';
+
+export interface OrbResult {
+  cardId: string;
+  good: number;
+}
 
 /** Debug kill-switch: `localStorage.setItem('inklink.nocv','1')` skips OpenCV entirely and the
  *  pipeline uses the centered-crop fallback. Useful when the wasm load misbehaves in a browser. */
@@ -22,27 +29,32 @@ function cvDisabled(): boolean {
 }
 
 interface WorkerReply {
-  type?: 'ready' | 'init-error';
+  type?: 'ready' | 'init-error' | 'orb-ready' | 'orb-error';
   message?: string;
   id?: number;
   buf?: ArrayBuffer | null;
   width?: number;
   height?: number;
+  ranked?: OrbResult[] | null;
 }
 
 let worker: Worker | null = null;
 let workerReady = false;
+let orbReady = false;
 let readyResolve: (() => void) | null = null;
 const readyPromise = new Promise<void>((r) => {
   readyResolve = r;
 });
 let nextId = 1;
-const pending = new Map<number, (r: ImageData | null) => void>();
+const pending = new Map<number, (msg: WorkerReply) => void>();
 
 function getWorker(): Worker {
   if (!worker) {
     console.log('[cv] starting OpenCV worker (wasm compiles off the UI thread)…');
-    worker = new Worker(`/cv-worker.js?cv=${encodeURIComponent(cvUrl)}&w=${FLAT_W}&h=${FLAT_H}`);
+    const q =
+      `/cv-worker.js?cv=${encodeURIComponent(cvUrl)}&w=${FLAT_W}&h=${FLAT_H}` +
+      `&orbBin=${encodeURIComponent(orbBinUrl)}&orbIdx=${encodeURIComponent(orbIdxUrl)}`;
+    worker = new Worker(q);
     worker.onmessage = (e: MessageEvent) => {
       const msg = e.data as WorkerReply;
       if (msg.type === 'ready') {
@@ -51,19 +63,24 @@ function getWorker(): Worker {
         console.log('[cv] OpenCV worker ready');
         return;
       }
+      if (msg.type === 'orb-ready') {
+        orbReady = true;
+        console.log('[cv] ORB descriptors loaded');
+        return;
+      }
       if (msg.type === 'init-error') {
         console.warn('[cv] OpenCV failed to initialize in the worker:', msg.message);
+        return;
+      }
+      if (msg.type === 'orb-error') {
+        console.warn('[cv] ORB descriptors failed to load:', msg.message);
         return;
       }
       if (msg.id === undefined) return;
       const resolve = pending.get(msg.id);
       if (!resolve) return;
       pending.delete(msg.id);
-      if (msg.buf && msg.width && msg.height) {
-        resolve(new ImageData(new Uint8ClampedArray(msg.buf), msg.width, msg.height));
-      } else {
-        resolve(null);
-      }
+      resolve(msg);
     };
     worker.onerror = (e) => console.warn('[cv] worker error:', e.message);
   }
@@ -107,9 +124,13 @@ export async function localizeAndFlatten(frame: GrabbedFrame): Promise<HTMLCanva
       console.warn('[cv] localize timed out');
       resolve(null);
     }, 8_000);
-    pending.set(id, (r) => {
+    pending.set(id, (msg) => {
       clearTimeout(timer);
-      resolve(r);
+      resolve(
+        msg.buf && msg.width && msg.height
+          ? new ImageData(new Uint8ClampedArray(msg.buf), msg.width, msg.height)
+          : null,
+      );
     });
     w.postMessage(
       { id, width: img.width, height: img.height, buf: img.data.buffer, x: frame.x, y: frame.y },
@@ -123,4 +144,42 @@ export async function localizeAndFlatten(frame: GrabbedFrame): Promise<HTMLCanva
   out.height = result.height;
   out.getContext('2d')!.putImageData(result, 0, 0);
   return out;
+}
+
+/** True once the ORB descriptor blob has loaded in the worker. */
+export function orbReadyNow(): boolean {
+  return orbReady;
+}
+
+/**
+ * Re-rank a pHash shortlist of cardIds by ORB feature matches against the flattened card. The
+ * heavy lifting is in the worker; this ships the flatten over and returns [{cardId, good}] sorted
+ * by match count. Returns null if ORB data isn't loaded or the worker isn't ready.
+ */
+export async function orbRerank(
+  flat: HTMLCanvasElement,
+  shortlist: string[],
+): Promise<OrbResult[] | null> {
+  if (cvDisabled() || !workerReady || !orbReady) return null;
+  const w = getWorker();
+  const ctx = flat.getContext('2d');
+  if (!ctx) return null;
+  const img = ctx.getImageData(0, 0, flat.width, flat.height);
+
+  const id = nextId++;
+  return new Promise<OrbResult[] | null>((resolve) => {
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      console.warn('[cv] orb rerank timed out');
+      resolve(null);
+    }, 8_000);
+    pending.set(id, (msg) => {
+      clearTimeout(timer);
+      resolve(msg.ranked ?? null);
+    });
+    w.postMessage(
+      { id, kind: 'orb', width: img.width, height: img.height, buf: img.data.buffer, shortlist },
+      [img.data.buffer],
+    );
+  });
 }

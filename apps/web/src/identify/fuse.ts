@@ -1,9 +1,10 @@
-// Fuse the three signals (collector number, fuzzy name, pHash visual NN) into one IdentifyResult.
-// Weighting reflects RECOGNITION.md: the collector number pins set+variant when readable; pHash is
-// a strong visual peer (InkLink's video feed often can't OCR the tiny number line); name confirms
-// / disambiguates same-art reprints. Agreement across sources boosts confidence.
+// Fuse the available signals into one IdentifyResult. ORB feature matching is the primary visual
+// identifier (it survives the photo-vs-scan domain gap that wrecks pHash on real card photos —
+// see RECOGNITION.md); the collector number pins set+variant when the tiny line is OCR-readable;
+// name OCR confirms / disambiguates same-art reprints; pHash is a fallback when ORB hasn't loaded.
 import type { IdentifyResult } from '@inklink/shared';
 import { imageUrl } from '@inklink/card-data';
+import type { OrbResult } from './opencv.js';
 import type { CatalogIndex } from './catalogIndex.js';
 import { matchByName, matchByNumber } from './match.js';
 import { queryPHash } from './phashMatch.js';
@@ -13,16 +14,69 @@ export interface IdentifyInputs {
   ocrLines: string[];
   /** 32x32 grayscale of the flattened card crop (may be undefined if localization failed). */
   gray?: Uint8Array | Uint8ClampedArray | number[];
+  /** ORB re-rank of a pHash shortlist, sorted by good-match count (may be absent/empty). */
+  orb?: OrbResult[] | null;
 }
 
-type Source = 'number' | 'phash' | 'name';
+type Source = 'number' | 'orb' | 'phash' | 'name';
+
+// ORB good-match thresholds, calibrated on real camera frames: the right card lands far above
+// the noise floor of wrong cards. Below MIN, or without clear separation, ORB abstains.
+const ORB_MIN_GOOD = 14;
+const ORB_SEP_RATIO = 1.6;
+
+/** Map an ORB result to a 0..1 confidence from match magnitude + separation over the runner-up. */
+function orbConfidence(top: OrbResult, second: OrbResult | undefined): number {
+  const sep = top.good / Math.max(1, second?.good ?? 0);
+  const mag = Math.min(0.42, (top.good - ORB_MIN_GOOD) * 0.012); // 14->0, ~50->0.42
+  const sepBonus = sep >= 3 ? 0.18 : sep >= 2 ? 0.12 : 0.05;
+  return Math.min(0.97, 0.5 + mag + sepBonus);
+}
 
 interface Tally {
   score: number;
   sources: Set<Source>;
 }
 
+function build(
+  index: CatalogIndex,
+  cardId: string,
+  confidence: number,
+  source: Source,
+  alternates: IdentifyResult['alternates'],
+): IdentifyResult | null {
+  const card = index.byId.get(cardId);
+  if (!card) return null;
+  return {
+    cardId: card.id,
+    name: card.name,
+    confidence: Math.min(1, confidence),
+    imageUrl: imageUrl(card.id) ?? card.remoteImageUrl ?? '',
+    alternates,
+    source,
+  };
+}
+
 export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResult | null {
+  const number = matchByNumber(index, inputs.ocrLines);
+  const name = matchByName(index, inputs.ocrLines);
+
+  // ORB is the primary visual matcher when its data has loaded and it found a clear winner.
+  const orb = (inputs.orb ?? []).filter((o) => o.good > 0);
+  const otop = orb[0];
+  const osecond = orb[1];
+  if (otop && otop.good >= ORB_MIN_GOOD && otop.good >= ORB_SEP_RATIO * (osecond?.good ?? 0)) {
+    let confidence = orbConfidence(otop, osecond);
+    // Corroboration from the readable collector number or OCR'd name lifts confidence to near-certain.
+    if (number?.card.id === otop.cardId) confidence = Math.max(confidence, 0.98);
+    else if (name?.card.id === otop.cardId) confidence = Math.min(0.99, confidence + 0.15);
+    const alternates = orb
+      .slice(1, 4)
+      .map((o) => ({ cardId: o.cardId, confidence: Math.min(0.9, o.good / Math.max(otop.good, 1)) }));
+    return build(index, otop.cardId, confidence, 'orb', alternates);
+  }
+
+  // Fallback: collector-number / name / pHash tally (ORB unavailable or inconclusive).
   const tally = new Map<string, Tally>();
   const add = (cardId: string, weight: number, source: Source) => {
     if (weight <= 0) return;
@@ -32,10 +86,7 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
     tally.set(cardId, t);
   };
 
-  const number = matchByNumber(index, inputs.ocrLines);
   if (number) add(number.card.id, 1.0 * number.confidence, 'number');
-
-  const name = matchByName(index, inputs.ocrLines);
   if (name) add(name.card.id, 0.65 * name.confidence, 'name');
 
   if (inputs.gray) {
@@ -59,8 +110,6 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
   const top = ranked[0]!;
   // Below this nothing corroborates the guess — fail honestly so the UI offers manual search.
   if (top.score < 0.2) return null;
-  const card = index.byId.get(top.cardId);
-  if (!card) return null;
 
   // Pick the dominant source for telemetry/UX (number > phash > name).
   const source: Source = top.sources.has('number')
@@ -74,12 +123,5 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
     .filter((r) => index.byId.has(r.cardId))
     .map((r) => ({ cardId: r.cardId, confidence: Math.min(1, r.score) }));
 
-  return {
-    cardId: card.id,
-    name: card.name,
-    confidence: Math.min(1, top.score),
-    imageUrl: imageUrl(card.id) ?? card.remoteImageUrl ?? '',
-    alternates,
-    source,
-  };
+  return build(index, top.cardId, top.score, source, alternates);
 }

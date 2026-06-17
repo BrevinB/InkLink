@@ -7,6 +7,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./index-data": "./src/generated/index.json"
+    "./index-data": "./src/generated/index.json",
+    "./orb-index": "./src/generated/orb-index.json",
+    "./orb-descriptors": "./src/generated/orb-descriptors.bin"
   }
 }
