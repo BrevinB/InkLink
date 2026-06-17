@@ -13,6 +13,23 @@ import { queryPHash } from './phashMatch.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Debug aid: `localStorage.setItem('inklink.dumpframe','1')` downloads the raw captured frame
+ *  on each identify, so localization can be tuned against real camera imagery offline. */
+function debugDumpFrame(frame: GrabbedFrame): void {
+  try {
+    if (localStorage.getItem('inklink.dumpframe') !== '1') return;
+    console.log(
+      `[identify] dump: click at (${Math.round(frame.x)}, ${Math.round(frame.y)}) of ${frame.canvas.width}x${frame.canvas.height}`,
+    );
+    const a = document.createElement('a');
+    a.href = frame.canvas.toDataURL('image/png');
+    a.download = `inklink-frame-${Date.now()}.png`;
+    a.click();
+  } catch {
+    /* debug only */
+  }
+}
+
 /** Fallback when OpenCV finds no quad: take a centered, card-aspect region around the click. */
 function regionCrop(frame: GrabbedFrame): HTMLCanvasElement {
   const fh = frame.canvas.height;
@@ -44,6 +61,7 @@ async function sampleFrames(
   for (let i = 0; i < count; i++) {
     const frame = grabFrame(video, clientX, clientY);
     if (frame) {
+      if (i === 0) debugDumpFrame(frame);
       console.log(`[identify] frame ${i}: grabbed, running OpenCV…`);
       const cvFlat = await localizeAndFlatten(frame).catch((e) => { console.warn(`[identify] OpenCV failed frame ${i}:`, e); return null; });
       const flat = cvFlat ?? regionCrop(frame);
