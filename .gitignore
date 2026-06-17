@@ -23,3 +23,10 @@ Thumbs.db
 # Generated data artifacts are committed (see packages/card-data/src/generated),
 # but large local image caches are not bundled.
 apps/web/public/cards/
+
+# ML training artifacts (large; regenerate with tools/ml/train_segmenter.py)
+.mlvenv/
+tools/ml/*.onnx
+tools/ml/*.onnx.data
+tools/ml/_real.png
+tools/ml/_val_*.png
