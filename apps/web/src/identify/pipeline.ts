@@ -153,12 +153,15 @@ export async function identifyAt(
   const cvUp = await cvReadyWithin(4_000);
   if (!cvUp) console.warn('[identify] OpenCV not ready — centered-crop fallback this round');
   console.log('[identify] sampling frames…');
-  const frames = await sampleFrames(video, clientX, clientY, opts.frames ?? 3, opts.gapMs ?? 110);
+  const frames = await sampleFrames(video, clientX, clientY, opts.frames ?? 2, opts.gapMs ?? 110);
   console.log(`[identify] got ${frames.length} frames, topDists: ${frames.map((f) => f.topDist).join(', ')}`);
   if (frames.length === 0) return null;
   const best = frames.reduce((a, b) => (b.topDist < a.topDist ? b : a));
   console.log(`[identify] best frame topDist: ${best.topDist}`);
-  return matchFlattened(best.flat, best.gray, index);
+  // A click is an auto-box around the click point, matched with the SAME thoroughness as a drag:
+  // whole-catalog ORB + forgiving (surface the top match + alternates). This is what made drag work
+  // where click didn't — the difference was the matcher, not the box.
+  return matchFlattened(best.flat, best.gray, index, true);
 }
 
 /** Stretch an entire canvas (a tight drag-selected region) into both orientation frames. */
