@@ -53,6 +53,37 @@ function clientToVideo(video: HTMLVideoElement, clientX: number, clientY: number
 }
 
 /**
+ * Crop a region *centered on a click* — proportional to the frame so it scales with resolution.
+ * Turns a click into a small auto-box that isolates the clicked card from its neighbours, so
+ * localization (run within the crop) doesn't have to disentangle a cluttered full frame.
+ */
+export function grabAroundClick(
+  video: HTMLVideoElement,
+  clientX: number,
+  clientY: number,
+  fracW: number,
+  fracH: number,
+): GrabbedFrame | null {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const p = clientToVideo(video, clientX, clientY);
+  if (!p) return null;
+  const w = vw * fracW;
+  const h = vh * fracH;
+  const sx = clamp(p.x - w / 2, 0, vw - w);
+  const sy = clamp(p.y - h / 2, 0, vh - h);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w);
+  canvas.height = Math.round(h);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(video, sx, sy, w, h, 0, 0, canvas.width, canvas.height);
+  // click maps to the crop centre (we cropped around it, modulo edge clamping)
+  return { canvas, x: (p.x - sx) * (canvas.width / w), y: (p.y - sy) * (canvas.height / h) };
+}
+
+/**
  * Crop a client-space rectangle (a drag selection over the video) to its own canvas in video
  * pixels — the drag-to-select identify path. Returns the crop centered for downstream localization.
  */

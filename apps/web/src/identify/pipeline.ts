@@ -5,7 +5,7 @@
 import type { IdentifyResult } from '@inklink/shared';
 import type { CatalogIndex } from './catalogIndex.js';
 import { fuse } from './fuse.js';
-import { grabFrame, grabRegion, type GrabbedFrame } from './grabFrame.js';
+import { grabAroundClick, grabFrame, grabRegion, type GrabbedFrame } from './grabFrame.js';
 import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten, orbRerank, type Flattened } from './opencv.js';
 import { LAND_H, LAND_W } from './cardGeometry.js';
 
@@ -59,6 +59,13 @@ interface FrameCandidate {
   topDist: number;
 }
 
+// A click is treated as a small auto-box centred on the click point — proportional to the frame so
+// it scales with resolution. Localization runs *inside* this crop (high area cap, since the card
+// fills it), which isolates the clicked card from neighbours far better than localizing the whole
+// cluttered frame. Generous enough to hold a card + margin at typical framings.
+const CLICK_ROI_W = 0.36;
+const CLICK_ROI_H = 0.5;
+
 async function sampleFrames(
   video: HTMLVideoElement,
   clientX: number,
@@ -68,17 +75,32 @@ async function sampleFrames(
 ): Promise<FrameCandidate[]> {
   const out: FrameCandidate[] = [];
   for (let i = 0; i < count; i++) {
-    const frame = grabFrame(video, clientX, clientY);
-    if (frame) {
-      if (i === 0) debugDumpFrame(frame);
-      console.log(`[identify] frame ${i}: grabbed, running OpenCV…`);
-      const cvFlat = await localizeAndFlatten(frame).catch((e) => { console.warn(`[identify] OpenCV failed frame ${i}:`, e); return null; });
-      const flat = cvFlat ?? regionCrop(frame);
-      console.log(`[identify] frame ${i}: ${cvFlat ? 'cv found card quad' : 'NO quad — crop fallback'}, running pHash…`);
-      const gray = toGray32(flat.portrait);
+    if (i === 0) {
+      const full = grabFrame(video, clientX, clientY);
+      if (full) debugDumpFrame(full);
+    }
+    // Escalate: localize the click-centred ROI first (isolates the clicked card from neighbours in
+    // a cluttered feed), then fall back to localizing the whole frame (handles clean / off-centre
+    // clicks where the card extends past the ROI), then a plain centred crop.
+    const roi = grabAroundClick(video, clientX, clientY, CLICK_ROI_W, CLICK_ROI_H);
+    const full = grabFrame(video, clientX, clientY);
+    let cvFlat: Flattened | null = null;
+    let how = 'crop fallback';
+    if (roi) {
+      cvFlat = await localizeAndFlatten(roi, 0.97).catch(() => null);
+      if (cvFlat) how = 'quad in ROI';
+    }
+    if (!cvFlat && full) {
+      cvFlat = await localizeAndFlatten(full).catch(() => null);
+      if (cvFlat) how = 'quad in full frame';
+    }
+    const base = cvFlat ?? (roi ? regionCrop(roi) : full ? regionCrop(full) : null);
+    if (base) {
+      console.log(`[identify] frame ${i}: ${how}, running pHash…`);
+      const gray = toGray32(base.portrait);
       const nn = queryPHash(gray, 1);
       console.log(`[identify] frame ${i}: pHash topDist=${nn[0]?.distance ?? 64}`);
-      out.push({ flat, gray, topDist: nn[0]?.distance ?? 64 });
+      out.push({ flat: base, gray, topDist: nn[0]?.distance ?? 64 });
     }
     if (i < count - 1) await sleep(gapMs);
   }
