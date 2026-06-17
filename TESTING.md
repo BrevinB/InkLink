@@ -116,16 +116,25 @@ should get the correct card with a confidence %. Try a few different cards.
 Mount the camera overhead pointing down at your playmat (a phone on a clip works great). Lay out a
 few cards, then click each one in the feed.
 
+**D. Drag-to-select (when a click misses):**
+If clicking a card doesn't identify it — common when cards are small, touching, or steeply angled —
+**drag a box around the card** in the feed instead. That isolates it for the matcher and scans the
+whole catalog; the most likely card appears with **alternates** to confirm. The hover tooltip on a
+feed reminds you: *"click a card — or drag a box if it misses."*
+
 **What to look for when identifying:**
-- The correct card pops up in high-res within ~1–2s (first identify is slower — OpenCV/Tesseract
-  warm up).
+- The correct card pops up in high-res within ~1–2s (first identify is slower — the ~10MB OpenCV
+  chunk and the ~11MB ORB descriptor blob download once, then cache).
 - A **confidence %** and a "matched by image / number / name" note.
 - If it's unsure, a **"Did you mean…"** strip of alternates appears — clicking one swaps the result.
 - The card is added to the **Recent** rail at the bottom; click a thumbnail to re-open it.
-- Foils / Enchanted cards are the hardest — expect alternates rather than a wrong confident guess.
 
-> Tip: good **overhead framing + even lighting + the card filling the frame** dramatically improves
-> accuracy. The "Tips" button (header) re-opens the setup guide.
+> **The single biggest accuracy factor is how large the card is in the frame.** Recognition matches
+> art features (ORB), which works best when a card fills a good share of the feed (camera overhead
+> or close). A laptop webcam looking *across* the table makes cards small (~125px) and they become
+> hard to identify even with drag-select — position the camera more overhead, or move closer, so
+> each card is at least ~250px. Even lighting and reduced foil glare help too. The "Tips" button
+> (header) re-opens the setup guide.
 
 ---
 
