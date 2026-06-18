@@ -36,7 +36,7 @@ function cvDisabled(): boolean {
 }
 
 interface WorkerReply {
-  type?: 'ready' | 'init-error' | 'orb-ready' | 'orb-error';
+  type?: 'ready' | 'init-error' | 'orb-ready' | 'orb-error' | 'ml-ready' | 'ml-error';
   message?: string;
   id?: number;
   buf?: ArrayBuffer | null;
@@ -61,9 +61,12 @@ const pending = new Map<number, (msg: WorkerReply) => void>();
 function getWorker(): Worker {
   if (!worker) {
     console.log('[cv] starting OpenCV worker (wasm compiles off the UI thread)…');
+    // ML card localizer: model is a local app asset; the ort runtime + wasm load from CDN.
+    const ortBase = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/';
     const q =
       `/cv-worker.js?cv=${encodeURIComponent(cvUrl)}&w=${FLAT_W}&h=${FLAT_H}&lw=${LAND_W}&lh=${LAND_H}` +
-      `&orbBin=${encodeURIComponent(orbBinUrl)}&orbIdx=${encodeURIComponent(orbIdxUrl)}`;
+      `&orbBin=${encodeURIComponent(orbBinUrl)}&orbIdx=${encodeURIComponent(orbIdxUrl)}` +
+      `&mlModel=${encodeURIComponent('/card-segmenter.onnx')}&ortBase=${encodeURIComponent(ortBase)}`;
     worker = new Worker(q);
     worker.onmessage = (e: MessageEvent) => {
       const msg = e.data as WorkerReply;
@@ -84,6 +87,14 @@ function getWorker(): Worker {
       }
       if (msg.type === 'orb-error') {
         console.warn('[cv] ORB descriptors failed to load:', msg.message);
+        return;
+      }
+      if (msg.type === 'ml-ready') {
+        console.log('[cv] ML card localizer ready');
+        return;
+      }
+      if (msg.type === 'ml-error') {
+        console.warn('[cv] ML localizer failed to load (using edge fallback):', msg.message);
         return;
       }
       if (msg.id === undefined) return;

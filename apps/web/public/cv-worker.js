@@ -17,6 +17,29 @@ var FLAT_H = parseInt(params.get('h'), 10);
 var LAND_W = parseInt(params.get('lw'), 10);
 var LAND_H = parseInt(params.get('lh'), 10);
 
+// ---- ML card localizer (onnxruntime-web) --------------------------------------------------------
+// A tiny U-Net segments the card from a busy/angled background where edge detection fails; we fit a
+// quad to the clean mask. ort runtime + wasm load from CDN (keeps the repo lean); the model is a
+// local app asset. All optional: if anything fails we fall back to edge-based localization.
+var ML_SIZE = 224;
+var mlSession = null;
+var mlReady = false;
+function loadMl() {
+  var modelUrl = params.get('mlModel');
+  var ortBase = params.get('ortBase');
+  if (!modelUrl || !ortBase) return;
+  try {
+    importScripts(ortBase + 'ort.wasm.min.js');
+    self.ort.env.wasm.wasmPaths = ortBase;
+    self.ort.env.wasm.numThreads = 1; // single-threaded: no SharedArrayBuffer / COOP-COEP needed
+    self.ort.InferenceSession.create(modelUrl, { executionProviders: ['wasm'] })
+      .then(function (s) { mlSession = s; mlReady = true; self.postMessage({ type: 'ml-ready' }); })
+      .catch(function (e) { self.postMessage({ type: 'ml-error', message: String(e) }); });
+  } catch (e) {
+    self.postMessage({ type: 'ml-error', message: String(e) });
+  }
+}
+
 // ORB re-rank state: descriptor blob + per-card [rowOffset,rowCount] map, fetched lazily.
 var ORB_BYTES = 32;
 var orbBlob = null; // Uint8Array of all concatenated descriptors
@@ -49,6 +72,7 @@ try {
     ready = true;
     self.postMessage({ type: 'ready' });
     loadOrbData();
+    loadMl();
   }
   if (typeof cv !== 'undefined' && cv && cv.Mat) {
     onCvReady();
@@ -91,11 +115,10 @@ function sideLen(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-// Localize the card under (cx, cy) and return a flattened FLAT_W x FLAT_H ImageData, or null.
-// Every cv.Mat is explicitly deleted (emscripten has no GC). maxAreaFrac caps a quad's size vs the
-// frame: ~0.5 for a full feed (reject multi-card / playmat blobs), ~0.95 for a drag box (the card
-// is expected to fill most of the crop).
-function localizeAndFlatten(img, cx, cy, maxAreaFrac) {
+// Edge-based quad detection: the fallback localizer for clean/plain scenes. Returns the 4 corners
+// (img-pixel winding order) of the card under (cx, cy), or null. maxAreaFrac caps a quad's size vs
+// the frame: ~0.5 full feed (reject multi-card/playmat blobs), ~0.95 drag box (card fills the crop).
+function findQuadEdges(img, cx, cy, maxAreaFrac) {
   var maxFrac = maxAreaFrac || 0.5;
   var src = cv.matFromImageData(img);
   var gray = new cv.Mat();
@@ -103,76 +126,73 @@ function localizeAndFlatten(img, cx, cy, maxAreaFrac) {
   var contours = new cv.MatVector();
   var hierarchy = new cv.Mat();
   var mats = [src, gray, edges, contours, hierarchy];
-
   try {
     cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
     cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
-    // Low thresholds on purpose: a black card border on a dark playmat is a ~30-gray edge that
-    // 50/150 misses entirely. The rect/aspect/click filters below absorb the extra edge noise.
     cv.Canny(gray, edges, 20, 60);
     var kernel = cv.Mat.ones(3, 3, cv.CV_8U);
     cv.dilate(edges, edges, kernel);
     kernel.delete();
     cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
-
     var imgArea = src.rows * src.cols;
     var best = null;
     var bestArea = Infinity;
-
-    // Cards have ROUNDED corners, so approxPolyDP never yields a clean 4-point quad. Instead
-    // fit a minAreaRect to every large contour and keep solid-rectangular ones (contour fills
-    // >=80% of its rect — rejects L-shapes and sprawling edge tangles).
     for (var i = 0; i < contours.size(); i++) {
       var c = contours.get(i);
       try {
         var cArea = cv.contourArea(c);
-        // Lower bound rejects noise; upper bound rejects multi-card / playmat blobs (full feed) but
-        // is relaxed for a drag box where the card fills most of the crop.
         if (cArea < imgArea * 0.01 || cArea > imgArea * maxFrac) continue;
         var rect = cv.minAreaRect(c);
         var rectArea = rect.size.width * rect.size.height;
         if (!rectArea || cArea / rectArea < 0.8) continue;
-        var pts = cv.RotatedRect.points(rect); // 4 corners in winding order
+        var pts = cv.RotatedRect.points(rect);
         var w = (sideLen(pts[0], pts[1]) + sideLen(pts[2], pts[3])) / 2;
         var h = (sideLen(pts[1], pts[2]) + sideLen(pts[3], pts[0])) / 2;
-        // Lorcana cards are 63x88 -> 0.716; accept 0.55..0.9 with skew (orientation-independent).
         var aspect = Math.min(w, h) / Math.max(w, h);
-        // Pick the tightest (smallest) card-aspect quad over the click — the single card under the
-        // finger, not a multi-card blob. ORB then confirms identity, so an occasional sub-region
-        // crop yields a low-confidence miss rather than a wrong card.
         if (aspect > 0.55 && aspect < 0.9 && pointInQuad(cx, cy, pts) && rectArea < bestArea) {
-          best = pts;
+          best = pts.map(function (p) { return { x: p.x, y: p.y }; });
           bestArea = rectArea;
         }
       } finally {
         c.delete();
       }
     }
+    return best;
+  } catch (e) {
+    return null;
+  } finally {
+    for (var m = 0; m < mats.length; m++) { try { mats[m].delete(); } catch (e2) {} }
+  }
+}
 
-    if (!best) return null;
-
-    // Warp the quad to BOTH a portrait and a landscape frame, each oriented by the quad's own long
-    // axis so the card isn't squished regardless of how it's rotated in the feed. We don't know the
-    // card's true orientation yet (Location cards are landscape, everything else portrait), so the
-    // ORB step matches each candidate against the frame for its stored orientation. All warp Mats
-    // route through the cleanup array so an exception can't leak wasm heap.
-    var srcP = srcTriForAspect(best, false);
-    var srcL = srcTriForAspect(best, true);
-    mats.push(srcP, srcL);
+// Warp a quad (4 img-pixel corners) to BOTH a portrait and a landscape frame, each oriented by the
+// quad's own long axis so the card isn't squished regardless of rotation. We don't know the card's
+// true orientation yet (Location cards are landscape), so ORB matches each candidate in its frame.
+function flattenFromQuad(img, quad) {
+  var src = cv.matFromImageData(img);
+  var srcP = srcTriForAspect(quad, false);
+  var srcL = srcTriForAspect(quad, true);
+  var mats = [src, srcP, srcL];
+  try {
     var portrait = warpTo(src, srcP, FLAT_W, FLAT_H, mats);
     var landscape = warpTo(src, srcL, LAND_W, LAND_H, mats);
     return { portrait: portrait, landscape: landscape };
   } catch (e) {
     return null;
   } finally {
-    for (var m = 0; m < mats.length; m++) {
-      try {
-        mats[m].delete();
-      } catch (e2) {
-        /* already freed */
-      }
-    }
+    for (var m = 0; m < mats.length; m++) { try { mats[m].delete(); } catch (e2) {} }
   }
+}
+
+// Primary localize: edge detection first (precise on clean/plain scenes), then the ML segmenter as
+// a fallback when edges find nothing (busy playmats, steep angles — exactly where edges drown).
+// Async because ML inference (ort) is async. Returns {portrait, landscape} or null.
+function localizeAndFlatten(img, cx, cy, maxAreaFrac) {
+  var edgeQuad = findQuadEdges(img, cx, cy, maxAreaFrac);
+  if (edgeQuad) return Promise.resolve(flattenFromQuad(img, edgeQuad));
+  return mlLocalizeQuad(img, cx, cy).then(function (quad) {
+    return quad ? flattenFromQuad(img, quad) : null;
+  });
 }
 
 // Warp the quad (srcTri) to a w x h frame; returns RGBA ImageData copied out of the wasm heap.
@@ -183,6 +203,60 @@ function warpTo(src, srcTri, w, h, mats) {
   mats.push(dstTri, M, dst);
   cv.warpPerspective(src, dst, M, new cv.Size(w, h));
   return new ImageData(new Uint8ClampedArray(dst.data), w, h);
+}
+
+// ML localize: segment the card (U-Net) and fit a quad to the mask. Returns 4 corners in img-pixel
+// winding order, or null. Robust where edge detection drowns in busy-playmat clutter. Async (ort).
+function mlLocalizeQuad(img, cx, cy) {
+  if (!mlReady || !mlSession) return Promise.resolve(null);
+  // build the 224x224 NCHW float input from the ROI image
+  var src = cv.matFromImageData(img);
+  var small = new cv.Mat();
+  cv.resize(src, small, new cv.Size(ML_SIZE, ML_SIZE), 0, 0, cv.INTER_AREA);
+  var rgb = new cv.Mat();
+  cv.cvtColor(small, rgb, cv.COLOR_RGBA2RGB);
+  var n = ML_SIZE * ML_SIZE;
+  var data = new Float32Array(3 * n);
+  var px = rgb.data; // RGB bytes, length 3n
+  for (var i = 0; i < n; i++) {
+    data[i] = px[i * 3] / 255;             // R plane
+    data[n + i] = px[i * 3 + 1] / 255;     // G plane
+    data[2 * n + i] = px[i * 3 + 2] / 255; // B plane
+  }
+  src.delete(); small.delete(); rgb.delete();
+  var tensor = new self.ort.Tensor('float32', data, [1, 3, ML_SIZE, ML_SIZE]);
+  return mlSession.run({ input: tensor }).then(function (out) {
+    var logits = out.mask.data; // 224*224
+    var mask = new cv.Mat(ML_SIZE, ML_SIZE, cv.CV_8UC1);
+    var md = mask.data;
+    var on = 0;
+    for (var i = 0; i < n; i++) { var v = logits[i] > 0 ? 255 : 0; md[i] = v; if (v) on++; }
+    var pts = null;
+    if (on > n * 0.02) {
+      var contours = new cv.MatVector();
+      var hierarchy = new cv.Mat();
+      cv.findContours(mask, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+      var bestC = null, bestA = 0;
+      for (var c = 0; c < contours.size(); c++) {
+        var ct = contours.get(c); var a = cv.contourArea(ct);
+        if (a > bestA) { bestA = a; if (bestC) bestC.delete(); bestC = ct; } else ct.delete();
+      }
+      if (bestC && bestA > n * 0.02) {
+        var rect = cv.minAreaRect(bestC);
+        var box = cv.RotatedRect.points(rect);
+        var sx = img.width / ML_SIZE, sy = img.height / ML_SIZE;
+        var quad = box.map(function (p) { return { x: p.x * sx, y: p.y * sy }; });
+        var w = (sideLen(quad[0], quad[1]) + sideLen(quad[2], quad[3])) / 2;
+        var h = (sideLen(quad[1], quad[2]) + sideLen(quad[3], quad[0])) / 2;
+        var aspect = Math.min(w, h) / Math.max(w, h);
+        if (aspect > 0.5 && aspect < 0.92 && pointInQuad(cx, cy, quad)) pts = quad;
+      }
+      if (bestC) bestC.delete();
+      contours.delete(); hierarchy.delete();
+    }
+    mask.delete();
+    return pts;
+  }).catch(function () { return null; });
 }
 
 // Compute ORB descriptors for one flattened ImageData (or null). Caller owns deletion of the Mat.
@@ -283,24 +357,25 @@ self.onmessage = function (e) {
     return;
   }
 
-  var result = null;
-  try {
-    var img = new ImageData(new Uint8ClampedArray(req.buf), req.width, req.height);
-    result = localizeAndFlatten(img, req.x, req.y, req.maxAreaFrac);
-  } catch (err) {
-    result = null;
-  }
+  var img = new ImageData(new Uint8ClampedArray(req.buf), req.width, req.height);
+  Promise.resolve()
+    .then(function () { return localizeAndFlatten(img, req.x, req.y, req.maxAreaFrac); })
+    .catch(function () { return null; })
+    .then(function (result) { replyLocalize(req.id, result); });
+};
+
+function replyLocalize(id, result) {
   if (result) {
     var p = result.portrait, l = result.landscape;
     self.postMessage(
       {
-        id: req.id,
+        id: id,
         buf: p.data.buffer, width: p.width, height: p.height,
         landBuf: l.data.buffer, landWidth: l.width, landHeight: l.height,
       },
       [p.data.buffer, l.data.buffer],
     );
   } else {
-    self.postMessage({ id: req.id, buf: null });
+    self.postMessage({ id: id, buf: null });
   }
-};
+}

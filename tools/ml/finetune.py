@@ -32,23 +32,25 @@ OUT = seg.OUT
 ROI_W, ROI_H = 0.36, 0.5  # must match the app's CLICK_ROI_W/H (pipeline.ts)
 
 
+def load_labels():
+    labels = json.load(open(os.path.join(REAL_DIR, "labels.json")))
+    names = sorted(n for n in labels if os.path.exists(os.path.join(REAL_DIR, n)))
+    val = set(names[::10])           # hold out every 10th frame for a generalization check
+    train = [n for n in names if n not in val]
+    return labels, train, sorted(val)
+
+
 class RealCards(Dataset):
     """One labeled card -> many augmented (ROI, mask) crops matching the app's click-ROI."""
-    def __init__(self, mult=40):
-        labels_path = os.path.join(REAL_DIR, "labels.json")
+    def __init__(self, frame_names, mult=40):
+        labels = json.load(open(os.path.join(REAL_DIR, "labels.json")))
         self.items = []
-        if not os.path.exists(labels_path):
-            print("no realdata/labels.json — run with real labels to fine-tune"); return
-        labels = json.load(open(labels_path))
-        for name, cards in labels.items():
-            p = os.path.join(REAL_DIR, name)
-            if not os.path.exists(p):
-                print("  missing frame:", name); continue
-            img = Image.open(p).convert("RGB")
-            for corners in cards:
+        for name in frame_names:
+            img = Image.open(os.path.join(REAL_DIR, name)).convert("RGB")
+            for corners in labels[name]:
                 self.items.append((img, [tuple(c) for c in corners]))
         self.mult = mult
-        print(f"real cards: {len(self.items)} (x{mult} augmented = {len(self)})")
+        print(f"real cards: {len(self.items)} (x{mult} = {len(self)})")
 
     def __len__(self):
         return len(self.items) * self.mult
@@ -59,45 +61,78 @@ class RealCards(Dataset):
         W, H = img.size
         cx = sum(p[0] for p in corners) / 4
         cy = sum(p[1] for p in corners) / 4
-        rw, rh = W * ROI_W, H * ROI_H
-        # jitter the ROI centre (simulate an off-centre click)
-        jx = cx + rng.uniform(-0.12, 0.12) * rw
-        jy = cy + rng.uniform(-0.12, 0.12) * rh
+        # ROI: app size with scale jitter (camera distance varies) + off-centre click jitter
+        zoom = rng.uniform(0.8, 1.35)
+        rw, rh = W * ROI_W * zoom, H * ROI_H * zoom
+        jx = cx + rng.uniform(-0.13, 0.13) * rw
+        jy = cy + rng.uniform(-0.13, 0.13) * rh
         x0 = min(max(jx - rw / 2, 0), W - rw)
         y0 = min(max(jy - rh / 2, 0), H - rh)
         roi = img.crop((x0, y0, x0 + rw, y0 + rh)).resize((SIZE, SIZE))
         sx, sy = SIZE / rw, SIZE / rh
-        pts = [((px - x0) * sx, (py - y0) * sy) for (px, py) in corners]
+        pts = [[(px - x0) * sx, (py - y0) * sy] for (px, py) in corners]
+        flip = rng.random() < 0.5
+        if flip:
+            roi = roi.transpose(Image.FLIP_LEFT_RIGHT)
+            pts = [[SIZE - px, py] for px, py in pts]
         mask = Image.new("L", (SIZE, SIZE), 0)
-        ImageDraw.Draw(mask).polygon(pts, fill=255)
-        # light photometric aug (data is already real)
+        ImageDraw.Draw(mask).polygon([tuple(p) for p in pts], fill=255)
+        # photometric aug (data is already real, keep moderate)
         arr = np.asarray(roi).astype(np.float32)
-        arr *= rng.uniform(0.75, 1.2)
-        arr += rng.uniform(-15, 15)
+        arr *= rng.uniform(0.7, 1.25)
+        arr += rng.uniform(-18, 18)
+        arr *= np.array([rng.uniform(0.9, 1.1) for _ in range(3)], np.float32)
         arr = np.clip(arr, 0, 255).astype(np.uint8)
         out = Image.fromarray(arr)
-        if rng.random() < 0.4:
-            out = out.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.3)))
+        if rng.random() < 0.45:
+            out = out.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.5)))
         x = np.asarray(out).astype(np.float32).transpose(2, 0, 1) / 255.0
         y = (np.asarray(mask).astype(np.float32) / 255.0)[None]
         return torch.from_numpy(x), torch.from_numpy(y)
 
 
+@torch.no_grad()
+def val_iou(model, labels, val_names):
+    """IoU on held-out frames (click-ROI around each labeled card, no augmentation)."""
+    model.eval()
+    ious = []
+    for name in val_names:
+        img = Image.open(os.path.join(REAL_DIR, name)).convert("RGB")
+        W, H = img.size
+        rw, rh = W * ROI_W, H * ROI_H
+        for corners in labels[name]:
+            cx = sum(p[0] for p in corners) / 4; cy = sum(p[1] for p in corners) / 4
+            x0 = min(max(cx - rw / 2, 0), W - rw); y0 = min(max(cy - rh / 2, 0), H - rh)
+            roi = img.crop((x0, y0, x0 + rw, y0 + rh)).resize((SIZE, SIZE))
+            pts = [((px - x0) * SIZE / rw, (py - y0) * SIZE / rh) for px, py in corners]
+            gt = Image.new("L", (SIZE, SIZE), 0); ImageDraw.Draw(gt).polygon(pts, fill=255)
+            gt = (np.asarray(gt) > 127)
+            x = torch.from_numpy(np.asarray(roi).astype(np.float32).transpose(2, 0, 1)[None] / 255.0)
+            p = (torch.sigmoid(model(x.to(DEVICE)))[0, 0].cpu().numpy() > 0.5)
+            inter = (p & gt).sum(); union = (p | gt).sum()
+            ious.append(inter / (union + 1e-6))
+    return float(np.mean(ious)) if ious else 0.0
+
+
 def main():
-    EPOCHS = int(os.environ.get("EPOCHS", 30))
-    SYN_PER = int(os.environ.get("SYN_PER", 800))   # synthetic samples / epoch (regularizer)
-    real = RealCards(mult=int(os.environ.get("REAL_MULT", 50)))
+    EPOCHS = int(os.environ.get("EPOCHS", 32))
+    SYN_PER = int(os.environ.get("SYN_PER", 900))   # synthetic samples / epoch (regularizer)
+    labels, train_names, val_names = load_labels()
+    print(f"train frames {len(train_names)}  val frames {len(val_names)}")
+    real = RealCards(train_names, mult=int(os.environ.get("REAL_MULT", 30)))
     if len(real) == 0:
         print("nothing to fine-tune on. add real labeled data first."); return
 
     model = seg.UNet().to(DEVICE)
-    # warm-start from the synthetic model if present
     pth = OUT.replace(".onnx", ".pth")
     if os.path.exists(pth):
         model.load_state_dict(torch.load(pth, map_location=DEVICE)); print("warm-started from", pth)
-    opt = torch.optim.Adam(model.parameters(), lr=8e-4)
+    opt = torch.optim.Adam(model.parameters(), lr=8e-4, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, EPOCHS)
 
+    import copy
+    best = 0.0
+    best_state = copy.deepcopy(model.state_dict())
     for ep in range(EPOCHS):
         ds = ConcatDataset([real, seg.SynthCards(SYN_PER)])
         dl = DataLoader(ds, batch_size=16, shuffle=True, num_workers=0)
@@ -107,8 +142,14 @@ def main():
             opt.zero_grad(); loss = seg.dice_bce(model(x), y); loss.backward(); opt.step()
             tot += loss.item()
         sched.step()
-        print(f"ft epoch {ep+1}/{EPOCHS}  loss {tot/len(dl):.4f}")
+        viou = val_iou(model, labels, val_names)
+        if viou > best:
+            best = viou
+            best_state = copy.deepcopy(model.state_dict())  # early-stop: keep the best generalizer
+        print(f"ft epoch {ep+1}/{EPOCHS}  loss {tot/len(dl):.4f}  held-out IoU {viou:.3f}  (best {best:.3f})")
 
+    print(f"best held-out IoU {best:.3f} — exporting best checkpoint")
+    model.load_state_dict(best_state)
     torch.save(model.state_dict(), pth)
     model.eval().cpu()
     torch.onnx.export(model, torch.zeros(1, 3, SIZE, SIZE), OUT,
