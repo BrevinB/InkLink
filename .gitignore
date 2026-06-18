@@ -30,3 +30,5 @@ tools/ml/*.onnx
 tools/ml/*.onnx.data
 tools/ml/_real.png
 tools/ml/_val_*.png
+tools/ml/*.pth
+tools/ml/realdata/

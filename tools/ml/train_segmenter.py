@@ -254,6 +254,7 @@ def main():
             iou = (inter / (union + 1e-6)).item()
         print(f"epoch {ep+1}/{EPOCHS}  loss {tot/len(dl):.4f}  IoU {iou:.3f}")
 
+    torch.save(model.state_dict(), OUT.replace(".onnx", ".pth"))  # for finetune.py warm-start
     model.eval().cpu()
     dummy = torch.zeros(1, 3, SIZE, SIZE)
     torch.onnx.export(

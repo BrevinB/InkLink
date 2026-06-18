@@ -1,0 +1,90 @@
+<!doctype html>
+<!-- Card-corner labeling tool for ML fine-tuning. Open directly in a browser (no server needed).
+     Load captured frames, click the 4 corners of each card (any order, but consistently go around
+     the card — e.g. clockwise), then Export to download labels.json for tools/ml/finetune.py. -->
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>InkLink card labeler</title>
+  <style>
+    body { margin: 0; font: 14px system-ui, sans-serif; background: #16181d; color: #e6e6e6; }
+    header { padding: 10px 14px; background: #1f232b; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    button { background: #2c5; border: 0; color: #06210f; font-weight: 600; padding: 7px 12px; border-radius: 6px; cursor: pointer; }
+    button.sec { background: #39404d; color: #e6e6e6; }
+    #wrap { display: flex; height: calc(100vh - 52px); }
+    #stage { flex: 1; overflow: auto; display: grid; place-items: center; }
+    canvas { max-width: 100%; max-height: 100%; cursor: crosshair; touch-action: none; }
+    #side { width: 240px; background: #1f232b; padding: 12px; overflow: auto; }
+    .pill { display: inline-block; background: #39404d; border-radius: 10px; padding: 1px 8px; margin: 2px; }
+    .thumb { display: block; width: 100%; margin: 4px 0; cursor: pointer; border: 2px solid transparent; border-radius: 4px; }
+    .thumb.active { border-color: #2c5; }
+    small { color: #9aa3b0; }
+  </style>
+</head>
+<body>
+  <header>
+    <button onclick="document.getElementById('files').click()">Load frames…</button>
+    <input id="files" type="file" accept="image/*" multiple style="display:none" />
+    <button class="sec" onclick="undo()">Undo point (z)</button>
+    <button class="sec" onclick="finishCard()">Finish card (Enter)</button>
+    <button class="sec" onclick="delCard()">Delete last card</button>
+    <button onclick="exportLabels()">Export labels.json</button>
+    <span id="status"><small>Load frames, then click the 4 corners of each card (go around it). 4 clicks = 1 card.</small></span>
+  </header>
+  <div id="wrap">
+    <div id="stage"><canvas id="cv"></canvas></div>
+    <div id="side"><b>Frames</b><div id="list"></div></div>
+  </div>
+<script>
+const frames = [];      // {name, img, cards: [[[x,y]*4]], pending: [[x,y]...]}
+let cur = -1;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+
+document.getElementById('files').onchange = (e) => {
+  for (const f of e.target.files) {
+    const img = new Image();
+    img.onload = () => { frames.push({ name: f.name, img, cards: [], pending: [] }); if (cur < 0) select(frames.length - 1); renderList(); };
+    img.src = URL.createObjectURL(f);
+  }
+};
+
+function renderList() {
+  const el = document.getElementById('list'); el.innerHTML = '';
+  frames.forEach((fr, i) => {
+    const im = document.createElement('img'); im.src = fr.img.src; im.className = 'thumb' + (i === cur ? ' active' : '');
+    im.title = `${fr.name} — ${fr.cards.length} cards`; im.onclick = () => select(i); el.appendChild(im);
+    const lbl = document.createElement('small'); lbl.textContent = `${fr.name} (${fr.cards.length})`; el.appendChild(lbl);
+  });
+}
+function select(i) { cur = i; const fr = frames[i]; cv.width = fr.img.naturalWidth; cv.height = fr.img.naturalHeight; draw(); renderList(); }
+
+function draw() {
+  if (cur < 0) return; const fr = frames[cur];
+  ctx.drawImage(fr.img, 0, 0);
+  const drawQuad = (pts, color) => { ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.beginPath();
+    pts.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); if (pts.length === 4) ctx.closePath(); ctx.stroke();
+    ctx.fillStyle = color; pts.forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, 7); ctx.fill(); }); };
+  fr.cards.forEach(c => drawQuad(c, '#2c5'));
+  drawQuad(fr.pending, '#fc3');
+  document.getElementById('status').innerHTML = `<small>${fr.name} — ${fr.cards.length} cards, ${fr.pending.length}/4 points on current</small>`;
+}
+cv.onclick = (e) => {
+  if (cur < 0) return; const fr = frames[cur]; const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) * (cv.width / r.width), y = (e.clientY - r.top) * (cv.height / r.height);
+  fr.pending.push([Math.round(x), Math.round(y)]); if (fr.pending.length === 4) finishCard(); draw();
+};
+function finishCard() { const fr = frames[cur]; if (fr && fr.pending.length === 4) { fr.cards.push(fr.pending); fr.pending = []; draw(); renderList(); } }
+function undo() { const fr = frames[cur]; if (!fr) return; if (fr.pending.length) fr.pending.pop(); draw(); }
+function delCard() { const fr = frames[cur]; if (fr && fr.cards.length) { fr.cards.pop(); draw(); renderList(); } }
+window.onkeydown = (e) => { if (e.key === 'z') undo(); if (e.key === 'Enter') finishCard(); if (e.key === 'ArrowDown' && cur < frames.length - 1) select(cur + 1); if (e.key === 'ArrowUp' && cur > 0) select(cur - 1); };
+
+function exportLabels() {
+  const out = {}; let n = 0;
+  frames.forEach(fr => { if (fr.cards.length) { out[fr.name] = fr.cards; n += fr.cards.length; } });
+  const blob = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'labels.json'; a.click();
+  alert(`Exported ${n} labeled cards across ${Object.keys(out).length} frames.\nPut labels.json + the frame images in tools/ml/realdata/ and run finetune.py`);
+}
+</script>
+</body>
+</html>
