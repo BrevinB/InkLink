@@ -41,9 +41,29 @@ The tooling for this is built:
    .mlvenv/bin/python tools/ml/finetune.py          # mixes real + synthetic
    .mlvenv/bin/python tools/ml/validate_real.py     # check the masks tightened
    ```
-4. **Integrate** — once `validate_real.py` shows tight masks on real frames, wire the ONNX into the
-   cv worker (onnxruntime-web is already a dependency; `apps/web/public/ort/` held the wasm backend):
-   click → ROI → model mask → fit quad → perspective-correct → existing ORB pipeline.
+4. **Ship the model** — copy it into the app and commit:
+   ```bash
+   cp tools/ml/card_segmenter.onnx apps/web/public/card-segmenter.onnx
+   ```
+   That's it — the worker already loads `/card-segmenter.onnx` (cv-worker.js `loadMl`), runs it as
+   the fallback localizer when edge detection finds nothing, fits a quad to the mask, and feeds the
+   existing ORB pipeline. onnxruntime-web (runtime + wasm) loads from CDN.
 
-Large artifacts (model, .pth, venv, realdata) are gitignored; the scripts + labeler are the
-committed work product.
+## Status: INTEGRATED and working
+
+Fine-tuned on 75 real frames / 257 labeled cards → **held-out IoU 0.73** (vs 0.55 synthetic-only).
+Wired into the app. On the real busy-playmat frame, cards now identify (e.g. Rapunzel @ 0.85) where
+every click was null before. Hit rate on that hardest setup is partial (~1/3) and the clean/overhead
+path is unchanged (edge-first).
+
+## To improve the hit rate further
+
+- **More labeled data** — repeat capture→label→fine-tune with more frames (especially the cards/
+  angles that currently miss). The single biggest lever.
+- **Higher-res / bigger model** — bump `SIZE` (224→288/320) and `base` (24→32) in train_segmenter.py
+  for tighter masks (better small-card localization), then re-fine-tune. Slower inference but more
+  precise quads.
+- After retraining, just re-run step 4 (copy the new onnx over the old) and commit.
+
+Large artifacts (model `.pth`, venv, realdata) are gitignored; the scripts + labeler + the shipped
+`apps/web/public/card-segmenter.onnx` are committed.
