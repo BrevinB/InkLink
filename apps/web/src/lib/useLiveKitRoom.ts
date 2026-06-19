@@ -95,7 +95,18 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
 
   useEffect(() => {
     if (!opts) return;
-    const room = new Room({ adaptiveStream: true, dynacast: true });
+    const room = new Room({
+      adaptiveStream: true,
+      dynacast: true,
+      // Recognition runs on whatever the network delivers, so publish the camera at HIGH quality:
+      // a card table is nearly static, so we spend bitrate on spatial detail (sharp card art) rather
+      // than framerate. 4 Mbps @ 20fps keeps cards crisp over the wire — the codec compression at the
+      // default bitrate is the main reason a remote feed reads worse than the raw local camera.
+      publishDefaults: {
+        videoEncoding: { maxBitrate: 4_000_000, maxFramerate: 20 },
+        videoSimulcastLayers: [VideoPresets.h540, VideoPresets.h360],
+      },
+    });
     roomRef.current = room;
     let cancelled = false;
 
@@ -144,11 +155,11 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
         // single biggest accuracy lever for the common across-the-table webcam (a card that's ~125px
         // at 720p is ~190px at 1080p — the difference between unrecognizable and recognizable). The
         // browser caps to the camera's real max if it can't do 1080p.
+        // 1080p at 20fps (not the preset's 30): fewer, sharper frames for recognition.
+        const resolution = { ...VideoPresets.h1080.resolution, frameRate: 20 };
         await room.localParticipant.setCameraEnabled(
           true,
-          opts.deviceId
-            ? { deviceId: opts.deviceId, resolution: VideoPresets.h1080.resolution }
-            : { resolution: VideoPresets.h1080.resolution },
+          opts.deviceId ? { deviceId: opts.deviceId, resolution } : { resolution },
         );
         if (cancelled) return;
         update();
