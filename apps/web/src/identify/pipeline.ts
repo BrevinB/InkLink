@@ -122,7 +122,7 @@ interface MatchOpts {
   skipShortlist?: boolean;
 }
 
-const FAST_ACCEPT = 0.82; // confidence at/above which we skip the slower stages
+const FAST_ACCEPT = 0.85; // confidence at/above which we trust stage 1 and skip the whole-catalog scan
 
 /** Shared tail. Staged for speed: (1) a cheap pHash-shortlist ORB scan — returns immediately if it's
  *  a confident match (the common case, ~0.4s); (2) a whole-catalog ORB scan for recall when the
@@ -188,10 +188,10 @@ export async function identifyAt(
   if (frames.length === 0) return null;
   const best = frames.reduce((a, b) => (b.topDist < a.topDist ? b : a));
   console.log(`[identify] best frame topDist: ${best.topDist}`);
-  // A clean flatten (low pHash distance) tries the fast shortlist first; a busy/angled one (high
-  // distance, where pHash can't shortlist reliably) skips straight to the whole-catalog scan.
-  const skipShortlist = best.topDist > 15;
-  return matchFlattened(best.flat, best.gray, index, { forgiving: true, skipShortlist });
+  // Always try the cheap pHash shortlist first (it nails clean cards in ~0.2s); only its CONFIDENT
+  // result short-circuits, so a busy card that pHash can't shortlist falls through to the (two-stage,
+  // fast) whole-catalog scan without risking a wrong fast answer.
+  return matchFlattened(best.flat, best.gray, index, { forgiving: true });
 }
 
 /** Stretch an entire canvas (a tight drag-selected region) into both orientation frames. */
