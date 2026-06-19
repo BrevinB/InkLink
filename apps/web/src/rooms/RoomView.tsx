@@ -15,6 +15,11 @@ import { HistoryRail } from '../identify/ui/HistoryRail.js';
 import { GameAidsPanel } from '../gameaids/GameAidsPanel.js';
 import { SetupHelper, SETUP_SEEN_KEY } from './SetupHelper.js';
 
+// Where the "Feedback" link points. Override with VITE_FEEDBACK_URL (a Google Form is friendlier
+// for non-dev testers than GitHub issues, which needs an account).
+const FEEDBACK_URL =
+  import.meta.env.VITE_FEEDBACK_URL ?? 'https://github.com/BrevinB/InkLink/issues';
+
 export function RoomView() {
   const { roomId = '' } = useParams();
   const navigate = useNavigate();
@@ -130,6 +135,15 @@ export function RoomView() {
           >
             Tips
           </button>
+          <a
+            href={FEEDBACK_URL}
+            target="_blank"
+            rel="noreferrer"
+            title="Report a bug or share feedback"
+            className="rounded-md bg-ink-800 px-3 py-1 text-sm text-ink-300/70 ring-1 ring-ink-700 hover:bg-ink-700"
+          >
+            Feedback
+          </a>
           <button
             onClick={() => navigate('/')}
             className="rounded-md bg-red-900/60 px-3 py-1 text-sm text-red-200 ring-1 ring-red-800/60 hover:bg-red-900"

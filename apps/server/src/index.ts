@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
+import rateLimit from '@fastify/rate-limit';
 import { ClientMessageSchema } from '@inklink/shared';
 import { config, usingDevLiveKit } from './config.js';
 import { livekitUrl, mintToken } from './livekit.js';
@@ -14,16 +15,28 @@ function makeRoomId(): string {
   return Array.from(randomBytes(6), (b) => ROOM_ALPHABET[b % ROOM_ALPHABET.length]).join('');
 }
 
+const NAME_MAX = 24;
+/** Trim, cap length, and strip control chars from a user-supplied display name. */
+function cleanName(raw: string | undefined): string {
+  // eslint-disable-next-line no-control-regex
+  return (raw ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, NAME_MAX) || 'Player';
+}
+
 const manager = new RoomManager();
-const app = Fastify({ logger: true });
+// trustProxy: behind Railway/Vercel the real client IP is in X-Forwarded-For — needed so rate
+// limiting keys on the actual user, not the proxy.
+const app = Fastify({ logger: true, trustProxy: true });
 
 await app.register(cors, { origin: config.corsOrigin });
 await app.register(websocket);
+// Opt-in per route (global:false) so health checks and websocket upgrades aren't throttled.
+await app.register(rateLimit, { global: false });
 
 app.get('/health', async () => ({ ok: true, livekit: livekitUrl, devLiveKit: usingDevLiveKit }));
 
 // Create a fresh room and return its id (the client turns this into a shareable URL).
-app.post('/api/rooms', async () => {
+// Rate-limited per IP so nobody can spam empty rooms / exhaust memory.
+app.post('/api/rooms', { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async () => {
   let roomId = makeRoomId();
   while (manager.has(roomId)) roomId = makeRoomId();
   manager.ensureRoom(roomId);
@@ -37,12 +50,14 @@ app.get<{ Params: { id: string } }>('/api/rooms/:id', async (req) => {
 });
 
 // Mint a LiveKit join token. Auto-creates the room so shared links always work.
+// Rate-limited per IP: token minting is what consumes the LiveKit quota, so cap the burst.
 app.post<{ Params: { id: string }; Body: { identity?: string; name?: string } }>(
   '/api/rooms/:id/token',
+  { config: { rateLimit: { max: 40, timeWindow: '1 minute' } } },
   async (req, reply) => {
     const { id } = req.params;
-    const identity = (req.body?.identity ?? '').trim();
-    const name = (req.body?.name ?? '').trim() || 'Player';
+    const identity = (req.body?.identity ?? '').trim().slice(0, 64);
+    const name = cleanName(req.body?.name);
     if (!identity) return reply.code(400).send({ error: 'identity required' });
     // No server-side room needed to mint a token; the ws /ws handler auto-creates on join.
     const token = await mintToken(id, identity, name);
@@ -55,9 +70,9 @@ app.get<{ Querystring: { roomId?: string; identity?: string; name?: string } }>(
   '/ws',
   { websocket: true },
   (socket, req) => {
-    const roomId = (req.query.roomId ?? '').trim();
-    const identity = (req.query.identity ?? '').trim();
-    const name = (req.query.name ?? '').trim() || 'Player';
+    const roomId = (req.query.roomId ?? '').trim().slice(0, 16);
+    const identity = (req.query.identity ?? '').trim().slice(0, 64);
+    const name = cleanName(req.query.name);
     if (!roomId || !identity) {
       socket.close(1008, 'roomId and identity required');
       return;
@@ -69,7 +84,18 @@ app.get<{ Querystring: { roomId?: string; identity?: string; name?: string } }>(
       return;
     }
 
+    // Per-socket flood guard: counters/turn changes are infrequent, so cap to ~30 msgs/sec and
+    // drop the overflow (a malicious or buggy client can't spam the room's shared state).
+    let windowStart = 0;
+    let inWindow = 0;
     socket.on('message', (raw: Buffer) => {
+      const now = Date.now();
+      if (now - windowStart > 1000) {
+        windowStart = now;
+        inWindow = 0;
+      }
+      if (++inWindow > 30) return;
+      if (raw.length > 4096) return; // no oversized payloads
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw.toString());
