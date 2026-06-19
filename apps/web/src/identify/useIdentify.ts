@@ -36,6 +36,7 @@ export interface UseIdentify {
   result: IdentifyResult | null;
   error: string | null;
   history: IdentifyResult[];
+  pinned: IdentifyResult[];
   isOpen: boolean;
   index: CatalogIndex | null;
   identify: (video: HTMLVideoElement, clientX: number, clientY: number) => Promise<void>;
@@ -48,6 +49,7 @@ export interface UseIdentify {
   ) => Promise<void>;
   selectAlternate: (cardId: string) => void;
   manualSelect: (cardId: string) => void;
+  togglePin: (cardId: string) => void;
   clear: () => void;
 }
 
@@ -56,6 +58,7 @@ export function useIdentify(): UseIdentify {
   const [result, setResult] = useState<IdentifyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<IdentifyResult[]>([]);
+  const [pinned, setPinned] = useState<IdentifyResult[]>([]);
   const [isOpen, setOpen] = useState(false);
   const [index, setIndex] = useState<CatalogIndex | null>(null);
   const indexRef = useRef<CatalogIndex | null>(null);
@@ -140,6 +143,19 @@ export function useIdentify(): UseIdentify {
 
   const selectAlternate = useCallback((cardId: string) => pick(cardId, 'phash'), [pick]);
   const manualSelect = useCallback((cardId: string) => pick(cardId, 'manual'), [pick]);
+  const togglePin = useCallback((cardId: string) => {
+    setPinned((prev) => {
+      if (prev.some((p) => p.cardId === cardId)) return prev.filter((p) => p.cardId !== cardId);
+      const card = indexRef.current?.byId.get(cardId);
+      const fromHistory = history.find((h) => h.cardId === cardId);
+      const entry: IdentifyResult | undefined =
+        fromHistory ??
+        (card
+          ? { cardId, name: card.name, confidence: 1, imageUrl: imageUrl(card.id) ?? card.remoteImageUrl ?? '', alternates: [], source: 'manual' }
+          : undefined);
+      return entry ? [entry, ...prev].slice(0, 8) : prev;
+    });
+  }, [history]);
   const clear = useCallback(() => {
     setOpen(false);
     setResult(null);
@@ -152,12 +168,14 @@ export function useIdentify(): UseIdentify {
     result,
     error,
     history,
+    pinned,
     isOpen,
     index,
     identify,
     identifyRegion,
     selectAlternate,
     manualSelect,
+    togglePin,
     clear,
   };
 }

@@ -27,6 +27,8 @@ interface Props {
     c1x: number,
     c1y: number,
   ) => void;
+  /** True while an identify is in flight — shows a marker at the click so you keep watching the game. */
+  busy?: boolean;
 }
 
 const DRAG_THRESHOLD = 14; // px of movement before a press becomes a box-drag rather than a click
@@ -44,10 +46,12 @@ export function ParticipantTile({
   onClick,
   onIdentify,
   onIdentifyRegion,
+  busy,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const [marker, setMarker] = useState<{ l: number; t: number } | null>(null);
   const [dragRect, setDragRect] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
 
   useEffect(() => {
@@ -87,6 +91,11 @@ export function ParticipantTile({
     });
   }
 
+  function dropMarker(cx: number, cy: number) {
+    const box = containerRef.current?.getBoundingClientRect();
+    if (box) setMarker({ l: cx - box.left, t: cy - box.top });
+  }
+
   function onPointerUp(e: React.PointerEvent) {
     const start = dragStart.current;
     dragStart.current = null;
@@ -99,13 +108,20 @@ export function ParticipantTile({
       return;
     }
     if (moved >= DRAG_THRESHOLD && canDrag) {
+      dropMarker((start.x + e.clientX) / 2, (start.y + e.clientY) / 2);
       onIdentifyRegion!(video, start.x, start.y, e.clientX, e.clientY);
     } else if (canIdentify) {
+      dropMarker(e.clientX, e.clientY);
       onIdentify!(video, e.clientX, e.clientY);
     } else {
       onClick?.();
     }
   }
+
+  // The marker lives only while an identify is in flight (this tile set it on click).
+  useEffect(() => {
+    if (!busy) setMarker(null);
+  }, [busy]);
 
   return (
     <div
@@ -129,6 +145,15 @@ export function ParticipantTile({
           className="pointer-events-none absolute z-20 rounded-sm border-2 border-lore bg-lore/10"
           style={{ left: dragRect.l, top: dragRect.t, width: dragRect.w, height: dragRect.h }}
         />
+      )}
+      {marker && busy && (
+        <div
+          className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2"
+          style={{ left: marker.l, top: marker.t }}
+        >
+          <span className="block h-7 w-7 animate-ping rounded-full bg-lore/40" />
+          <span className="absolute inset-0 m-auto h-3 w-3 rounded-full bg-lore shadow-[0_0_10px] shadow-lore" />
+        </div>
       )}
       <video
         ref={videoRef}

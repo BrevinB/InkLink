@@ -10,7 +10,7 @@ import { useRoomState } from '../lib/useRoomState.js';
 import { JoinForm } from './JoinForm.js';
 import { VideoGrid, type Seat } from './VideoGrid.js';
 import { useIdentify } from '../identify/useIdentify.js';
-import { CardModal } from '../identify/ui/CardModal.js';
+import { CardPeek } from '../identify/ui/CardPeek.js';
 import { HistoryRail } from '../identify/ui/HistoryRail.js';
 import { GameAidsPanel } from '../gameaids/GameAidsPanel.js';
 import { SetupHelper, SETUP_SEEN_KEY } from './SetupHelper.js';
@@ -163,19 +163,34 @@ export function RoomView() {
             onIdentifyRegion={(video, x0, y0, x1, y1) =>
               identifier.identifyRegion(video, x0, y0, x1, y1)
             }
+            busy={identifier.status === 'working' || identifier.status === 'loading'}
           />
         )}
       </main>
 
-        {showCounters && roomState && (
-          <aside className="max-h-[45vh] shrink-0 overflow-y-auto border-t border-ink-800 md:max-h-none md:w-80 md:border-l md:border-t-0">
-            <GameAidsPanel roomState={roomState} send={send} localIdentity={identity} />
-          </aside>
-        )}
+        {/* Right column: the card peek (non-blocking — feeds stay visible) over the optional counters. */}
+        <aside className="flex max-h-[55vh] shrink-0 flex-col overflow-hidden border-t border-ink-800 md:max-h-none md:w-80 md:border-l md:border-t-0">
+          <div className="min-h-0 flex-1">
+            <CardPeek
+              id={identifier}
+              pinned={identifier.pinned.some((p) => p.cardId === identifier.result?.cardId)}
+              onTogglePin={() => identifier.result && identifier.togglePin(identifier.result.cardId)}
+            />
+          </div>
+          {showCounters && roomState && (
+            <div className="shrink-0 overflow-y-auto border-t border-ink-800" style={{ maxHeight: '45%' }}>
+              <GameAidsPanel roomState={roomState} send={send} localIdentity={identity} />
+            </div>
+          )}
+        </aside>
       </div>
 
-      <HistoryRail history={identifier.history} onPick={identifier.manualSelect} />
-      <CardModal id={identifier} />
+      <HistoryRail
+        history={identifier.history}
+        pinned={identifier.pinned}
+        onPick={identifier.manualSelect}
+        onTogglePin={identifier.togglePin}
+      />
       <SetupHelper open={showSetup} onClose={closeSetup} />
       <Disclaimer />
     </div>
