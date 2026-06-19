@@ -188,10 +188,9 @@ export async function identifyAt(
   if (frames.length === 0) return null;
   const best = frames.reduce((a, b) => (b.topDist < a.topDist ? b : a));
   console.log(`[identify] best frame topDist: ${best.topDist}`);
-  // Always try the cheap pHash shortlist first (it nails clean cards in ~0.2s); only its CONFIDENT
-  // result short-circuits, so a busy card that pHash can't shortlist falls through to the (two-stage,
-  // fast) whole-catalog scan without risking a wrong fast answer.
-  return matchFlattened(best.flat, best.gray, index, { forgiving: true });
+  // Accuracy first: a click scans the WHOLE catalog (no pHash shortlist that might drop the card,
+  // no coarse pre-rank). OCR still only blocks the result when ORB is inconclusive (see matchFlattened).
+  return matchFlattened(best.flat, best.gray, index, { matchAll: true, forgiving: true });
 }
 
 /** Stretch an entire canvas (a tight drag-selected region) into both orientation frames. */

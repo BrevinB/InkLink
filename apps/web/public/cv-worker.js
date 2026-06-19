@@ -311,49 +311,30 @@ function countGood(qdes, rowOff, rows) {
 // (portrait, or landscape for Location cards). Returns [{cardId, good}] sorted desc, or null.
 function orbRerank(portraitImg, landscapeImg, shortlist) {
   if (!orbAllMat || !orbCards) return null;
-  // 300 query keypoints (was 500): a whole-catalog scan is dominated by knnMatch compute, which
-  // scales with this count. Both the right card's and the noise floor's good-counts scale together,
-  // so separation (hence the match) is preserved while the scan runs ~40% faster.
-  if (!orbDetector) orbDetector = new cv.ORB(300);
+  if (!orbDetector) orbDetector = new cv.ORB(500);
   if (!orbMatcher) orbMatcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
 
   var qPortrait = describeFlat(portraitImg);
   var qLandscape = describeFlat(landscapeImg);
-  // Coarse query descriptors: a small subset of keypoints for a cheap first-pass ranking over the
-  // whole catalog. knnMatch cost scales with query-keypoint count, so a ~60-keypoint coarse pass is
-  // ~5x cheaper than the full 300-keypoint match; we only run the full match on the coarse top-K.
-  var COARSE_KP = 100, SHORTLIST_K = 250;
-  var cP = qPortrait && qPortrait.rows > COARSE_KP ? qPortrait.rowRange(0, COARSE_KP) : qPortrait;
-  var cL = qLandscape && qLandscape.rows > COARSE_KP ? qLandscape.rowRange(0, COARSE_KP) : qLandscape;
-
-  function scoreAll(ids, pDes, lDes) {
-    var out = [];
+  var ranked = [];
+  try {
+    if (!qPortrait && !qLandscape) return [];
+    // Empty shortlist => match the WHOLE catalog. A full scan (no coarse pre-rank that could drop
+    // the right card) keeps accuracy; the cv.Mat row-view matching keeps it as fast as it can be.
+    var ids = shortlist && shortlist.length ? shortlist : Object.keys(orbCards);
     for (var i = 0; i < ids.length; i++) {
       var cardId = ids[i];
       var entry = orbCards[cardId];
       if (!entry) continue;
-      var qdes = entry[2] === 1 ? lDes : pDes;
+      var qdes = entry[2] === 1 ? qLandscape : qPortrait;
       if (!qdes) continue;
-      out.push({ cardId: cardId, good: countGood(qdes, entry[0], entry[1]) });
+      ranked.push({ cardId: cardId, good: countGood(qdes, entry[0], entry[1]) });
     }
-    out.sort(function (a, b) { return b.good - a.good; });
-    return out;
-  }
-
-  try {
-    if (!qPortrait && !qLandscape) return [];
-    var ids = shortlist && shortlist.length ? shortlist : Object.keys(orbCards);
-    // Whole-catalog: coarse-rank everything cheaply, then full-match only the top-K shortlist.
-    if (ids.length > SHORTLIST_K * 2 && (cP || cL)) {
-      var coarse = scoreAll(ids, cP, cL);
-      ids = coarse.slice(0, SHORTLIST_K).map(function (r) { return r.cardId; });
-    }
-    return scoreAll(ids, qPortrait, qLandscape);
+    ranked.sort(function (a, b) { return b.good - a.good; });
+    return ranked;
   } catch (err) {
     return [];
   } finally {
-    if (cP && cP !== qPortrait) cP.delete();
-    if (cL && cL !== qLandscape) cL.delete();
     if (qPortrait) qPortrait.delete();
     if (qLandscape) qLandscape.delete();
   }
