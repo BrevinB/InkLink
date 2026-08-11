@@ -9,9 +9,6 @@ import { grabAroundClick, grabFrame, grabRegion, type GrabbedFrame } from './gra
 import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten, orbRerank, type Flattened } from './opencv.js';
 import { LAND_H, LAND_W } from './cardGeometry.js';
 
-// pHash shortlist size handed to ORB re-rank. Generous for recall on real photos (the right card
-// can sit ~rank 50-150) while ORB re-rank of ~200 candidates stays well under a second.
-const ORB_SHORTLIST = 200;
 import { ocrLines } from './ocr.js';
 import { toGray32 } from './canvasGray.js';
 import { queryPHash } from './phashMatch.js';
@@ -75,15 +72,12 @@ async function sampleFrames(
 ): Promise<FrameCandidate[]> {
   const out: FrameCandidate[] = [];
   for (let i = 0; i < count; i++) {
-    if (i === 0) {
-      const full = grabFrame(video, clientX, clientY);
-      if (full) debugDumpFrame(full);
-    }
     // Escalate: localize the click-centred ROI first (isolates the clicked card from neighbours in
     // a cluttered feed), then fall back to localizing the whole frame (handles clean / off-centre
     // clicks where the card extends past the ROI), then a plain centred crop.
     const roi = grabAroundClick(video, clientX, clientY, CLICK_ROI_W, CLICK_ROI_H);
     const full = grabFrame(video, clientX, clientY);
+    if (i === 0 && full) debugDumpFrame(full);
     let cvFlat: Flattened | null = null;
     let how = 'crop fallback';
     if (roi) {
@@ -113,21 +107,14 @@ export interface IdentifyOptions {
 }
 
 interface MatchOpts {
-  /** Scan the whole catalog instead of a pHash shortlist (drag-select; thorough but ~10x slower). */
-  matchAll?: boolean;
   /** Surface the top match + alternates even on loose separation (deliberate selection). */
   forgiving?: boolean;
-  /** Skip the stage-1 pHash shortlist (its recall is poor on busy/angled cards — go straight to the
-   *  whole-catalog scan rather than waste a pass that will miss). */
-  skipShortlist?: boolean;
 }
 
-const FAST_ACCEPT = 0.85; // confidence at/above which we trust stage 1 and skip the whole-catalog scan
+const FAST_ACCEPT = 0.85; // confidence at/above which we skip waiting on OCR
 
-/** Shared tail. Staged for speed: (1) a cheap pHash-shortlist ORB scan — returns immediately if it's
- *  a confident match (the common case, ~0.4s); (2) a whole-catalog ORB scan for recall when the
- *  shortlist is inconclusive or matchAll is forced; (3) wait on OCR only if still uncertain. OCR runs
- *  concurrently throughout. This keeps easy clicks fast while preserving recall on hard ones. */
+/** Shared tail. Accuracy first: a whole-catalog ORB scan (no pHash shortlist that might drop the
+ *  card), then wait on OCR only if still uncertain. OCR runs concurrently throughout. */
 async function matchFlattened(
   flat: Flattened,
   gray: Uint8Array,
@@ -143,29 +130,14 @@ async function matchFlattened(
     }
   })();
 
-  let orb: Awaited<ReturnType<typeof orbRerank>> = null;
-
-  // Stage 1 — fast pHash shortlist (skipped when matchAll forces an exhaustive scan, or when pHash
-  // recall is known-poor for this flatten).
-  if (!opts.matchAll && !opts.skipShortlist) {
-    const shortlist = queryPHash(gray, ORB_SHORTLIST).map((n) => n.cardId);
-    orb = await orbRerank(flat, shortlist).catch(() => null);
-    const quick = fuse(index, { ocrLines: [], gray, orb, forgiving: opts.forgiving });
-    if (quick && quick.confidence >= FAST_ACCEPT) {
-      console.log('[identify] fast shortlist match:', quick.name, quick.confidence);
-      return quick;
-    }
-  }
-
-  // Stage 2 — whole-catalog scan for recall (busy/angled cards pHash can't shortlist reliably).
-  const t2 = performance.now();
-  orb = await orbRerank(flat, []).catch(() => null);
-  console.log(`[identify] whole-catalog ORB took ${Math.round(performance.now() - t2)}ms`);
+  const t = performance.now();
+  const orb = await orbRerank(flat, []).catch(() => null);
+  console.log(`[identify] whole-catalog ORB took ${Math.round(performance.now() - t)}ms`);
   console.log('[identify] ORB top:', orb?.slice(0, 4).map((o) => `${o.cardId}:${o.good}`).join('  ') ?? 'unavailable');
-  const quick2 = fuse(index, { ocrLines: [], gray, orb, forgiving: opts.forgiving });
-  if (quick2 && quick2.confidence >= FAST_ACCEPT) return quick2;
+  const quick = fuse(index, { ocrLines: [], gray, orb, forgiving: opts.forgiving });
+  if (quick && quick.confidence >= FAST_ACCEPT) return quick;
 
-  // Stage 3 — still uncertain: let OCR's collector-number / name rescue or disambiguate.
+  // Still uncertain: let OCR's collector-number / name rescue or disambiguate.
   const ocr = await ocrPromise;
   const result = fuse(index, { ocrLines: ocr, gray, orb, forgiving: opts.forgiving });
   console.log('[identify] fuse result:', result);
@@ -188,9 +160,9 @@ export async function identifyAt(
   if (frames.length === 0) return null;
   const best = frames.reduce((a, b) => (b.topDist < a.topDist ? b : a));
   console.log(`[identify] best frame topDist: ${best.topDist}`);
-  // Accuracy first: a click scans the WHOLE catalog (no pHash shortlist that might drop the card,
-  // no coarse pre-rank). OCR still only blocks the result when ORB is inconclusive (see matchFlattened).
-  return matchFlattened(best.flat, best.gray, index, { matchAll: true, forgiving: true });
+  // Strict thresholds: an auto-localized click may have cropped badly, so a loose ORB win should
+  // surface as low-confidence "did you mean" via the fuse tally, not as an accepted match.
+  return matchFlattened(best.flat, best.gray, index);
 }
 
 /** Stretch an entire canvas (a tight drag-selected region) into both orientation frames. */
@@ -227,5 +199,5 @@ export async function identifyRegion(
   const flat = cvFlat ?? wholeToFlattened(region.canvas);
   console.log(`[identify] region: ${cvFlat ? 'quad found in box' : 'using whole box'}`);
   const gray = toGray32(flat.portrait);
-  return matchFlattened(flat, gray, index, { matchAll: true, forgiving: true });
+  return matchFlattened(flat, gray, index, { forgiving: true });
 }

@@ -58,6 +58,58 @@ describe('fuse', () => {
     expect(r?.imageUrl).toBeTruthy();
   });
 
+  it('accepts a clear strong ORB winner', () => {
+    const other = cards.find((c) => c.id !== tfc1.id)!;
+    const r = fuse(index, {
+      ocrLines: [],
+      orb: [{ cardId: tfc1.id, good: 40 }, { cardId: other.id, good: 8 }],
+    });
+    expect(r?.cardId).toBe(tfc1.id);
+    expect(r?.source).toBe('orb');
+    expect(r?.confidence).toBeGreaterThan(0.8);
+  });
+
+  it('a parsed collector number beats a weak ORB match (image-less sets)', () => {
+    // Winterspell has no local images → no ORB descriptors → ORB's best is always a wrong card.
+    const win = matchByNumber(index, ['5/184'])!.card;
+    const r = fuse(index, {
+      ocrLines: ['5/184'],
+      orb: [{ cardId: tfc1.id, good: 12 }],
+      forgiving: true,
+    });
+    expect(r?.cardId).toBe(win.id);
+    expect(r?.source).toBe('number');
+    expect(r?.alternates.some((a) => a.cardId === tfc1.id)).toBe(true);
+  });
+
+  it('near-tie ORB surfaces a modest match with alternates instead of abstaining', () => {
+    const other = cards.find((c) => c.id !== tfc1.id)!;
+    const r = fuse(index, {
+      ocrLines: [],
+      orb: [{ cardId: tfc1.id, good: 60 }, { cardId: other.id, good: 55 }],
+    });
+    expect(r?.cardId).toBe(tfc1.id);
+    expect(r?.confidence).toBeLessThan(0.85);
+    expect(r?.alternates[0]?.cardId).toBe(other.id);
+  });
+
+  it('strong ORB vs a disagreeing number: capped confidence, number card leads alternates', () => {
+    const win = matchByNumber(index, ['5/184'])!.card;
+    const other = cards.find((c) => c.id !== tfc1.id && c.id !== win.id)!;
+    const r = fuse(index, {
+      ocrLines: ['5/184'],
+      orb: [{ cardId: tfc1.id, good: 60 }, { cardId: other.id, good: 10 }],
+    });
+    expect(r?.cardId).toBe(tfc1.id);
+    expect(r?.confidence).toBeLessThanOrEqual(0.7);
+    expect(r?.alternates[0]?.cardId).toBe(win.id);
+  });
+
+  it('sub-threshold ORB noise alone abstains to manual search', () => {
+    const r = fuse(index, { ocrLines: [], orb: [{ cardId: tfc1.id, good: 6 }] });
+    expect(r).toBeNull();
+  });
+
   it('identifies from pHash alone (no OCR) for several real cards', async () => {
     // Mirror tools/build-hash-index.ts exactly: resize the COLOR image, then Rec.601 luma — same
     // path as the runtime canvas. (sharp .grayscale() is Rec.709 and would mismatch the index.)

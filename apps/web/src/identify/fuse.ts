@@ -73,14 +73,29 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
   const minGood = inputs.forgiving ? 10 : ORB_MIN_GOOD;
   const sepRatio = inputs.forgiving ? 1.12 : ORB_SEP_RATIO;
   if (otop && otop.good >= minGood && otop.good >= sepRatio * (osecond?.good ?? 0)) {
-    let confidence = orbConfidence(otop, osecond);
-    // Corroboration from the readable collector number or OCR'd name lifts confidence to near-certain.
-    if (number?.card.id === otop.cardId) confidence = Math.max(confidence, 0.98);
-    else if (name?.card.id === otop.cardId) confidence = Math.min(0.99, confidence + 0.15);
-    const alternates = orb
-      .slice(1, 4)
-      .map((o) => ({ cardId: o.cardId, confidence: Math.min(0.9, o.good / Math.max(otop.good, 1)) }));
-    return build(index, otop.cardId, confidence, 'orb', alternates);
+    // A cleanly parsed collector number naming a DIFFERENT card outranks a weak ORB win: cards
+    // from sets with no local images have no descriptors at all, so for them ORB's best match is
+    // guaranteed to be some other card. Only a strong (strict-threshold) ORB result may stand
+    // against the number — and then the number's card leads the alternates at reduced confidence.
+    const numberDisagrees = !!number && number.card.id !== otop.cardId;
+    const orbStrong =
+      otop.good >= ORB_MIN_GOOD && otop.good >= ORB_SEP_RATIO * (osecond?.good ?? 0);
+    if (!numberDisagrees || orbStrong) {
+      let confidence = orbConfidence(otop, osecond);
+      // Corroboration from the readable collector number or OCR'd name lifts confidence to near-certain.
+      if (number?.card.id === otop.cardId) confidence = Math.max(confidence, 0.98);
+      else if (name?.card.id === otop.cardId) confidence = Math.min(0.99, confidence + 0.15);
+      const alternates = orb
+        .slice(1, 4)
+        .map((o) => ({ cardId: o.cardId, confidence: Math.min(0.9, o.good / Math.max(otop.good, 1)) }));
+      if (numberDisagrees) {
+        confidence = Math.min(confidence, 0.7);
+        alternates.unshift({ cardId: number.card.id, confidence: number.confidence });
+      }
+      return build(index, otop.cardId, confidence, 'orb', alternates.slice(0, 3));
+    }
+    // Weak ORB vs a disagreeing collector number: fall through — the tally lets the number win
+    // while ORB's candidates survive as alternates.
   }
 
   // Fallback: collector-number / name / pHash tally (ORB unavailable or inconclusive).
@@ -95,6 +110,12 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
 
   if (number) add(number.card.id, 1.0 * number.confidence, 'number');
   if (name) add(name.card.id, 0.65 * name.confidence, 'name');
+
+  // ORB candidates that failed the clear-winner guard still carry real signal — near-ties (e.g.
+  // same-art reprints across sets) surface here as a modest match with "did you mean" alternates
+  // instead of being discarded outright. Weight scales with match count; noise (good ≲ 12) stays
+  // under the 0.2 floor unless another signal corroborates it.
+  orb.slice(0, 4).forEach((o, i) => add(o.cardId, 0.5 * Math.min(1, o.good / 28) * (i === 0 ? 1 : 0.8), 'orb'));
 
   if (inputs.gray) {
     const neighbors = queryPHash(inputs.gray, 6);
@@ -118,12 +139,14 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
   // Below this nothing corroborates the guess — fail honestly so the UI offers manual search.
   if (top.score < 0.2) return null;
 
-  // Pick the dominant source for telemetry/UX (number > phash > name).
+  // Pick the dominant source for telemetry/UX (number > orb > phash > name).
   const source: Source = top.sources.has('number')
     ? 'number'
-    : top.sources.has('phash')
-      ? 'phash'
-      : 'name';
+    : top.sources.has('orb')
+      ? 'orb'
+      : top.sources.has('phash')
+        ? 'phash'
+        : 'name';
 
   const alternates = ranked
     .slice(1, 4)
