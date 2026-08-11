@@ -69,10 +69,12 @@ export function ParticipantTile({
   const canDrag = !!onIdentifyRegion && hasVideo;
 
   function onPointerDown(e: React.PointerEvent) {
-    if (!canIdentify && !canDrag) return;
+    // Track the press whenever any interaction is possible — focus-layout thumbnails pass only
+    // onClick, and onPointerUp needs a start point to reach its click fallback.
+    if (!canIdentify && !canDrag && !onClick) return;
     dragStart.current = { x: e.clientX, y: e.clientY };
     // Ask for full-res delivery now so the high layer is arriving by the time frames are sampled.
-    info.boostQuality?.();
+    if (canIdentify || canDrag) info.boostQuality?.();
   }
 
   function onPointerMove(e: React.PointerEvent) {
@@ -164,7 +166,7 @@ export function ParticipantTile({
       />
       {!hasVideo && (
         <div className="absolute inset-0 grid place-items-center text-ink-300/40">
-          <span className="text-sm">{info.videoTrack ? 'camera off' : 'connecting…'}</span>
+          <span className="text-sm">{info.videoTrack ? 'camera off' : 'no camera feed'}</span>
         </div>
       )}
 

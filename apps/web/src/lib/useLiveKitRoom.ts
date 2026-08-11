@@ -109,6 +109,9 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
     });
     roomRef.current = room;
     let cancelled = false;
+    // A fresh Room starts with the mic off and no connect error — reflect that (matters on rejoin).
+    setError(null);
+    setMicEnabled(false);
 
     const update = () => setParticipants(snapshot(room));
     const onState = (s: ConnectionState) => setState(s);
@@ -181,12 +184,17 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
     };
   }, [opts?.url, opts?.token, opts?.deviceId]);
 
-  const toggleMic = useCallback(() => {
+  const toggleMic = useCallback(async () => {
     const room = roomRef.current;
     if (!room) return;
     const next = !room.localParticipant.isMicrophoneEnabled;
-    room.localParticipant.setMicrophoneEnabled(next);
-    setMicEnabled(next);
+    try {
+      await room.localParticipant.setMicrophoneEnabled(next);
+    } catch {
+      /* permission denied / no device — fall through and report the real state */
+    }
+    // Reflect what actually happened, not what we asked for (denied mic must not show "Mic on").
+    setMicEnabled(roomRef.current?.localParticipant.isMicrophoneEnabled ?? false);
   }, []);
 
   return { room: roomRef.current, participants, state, error, micEnabled, toggleMic };

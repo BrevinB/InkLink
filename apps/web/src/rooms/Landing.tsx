@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Disclaimer } from '../components/Disclaimer.js';
-import { createRoom } from '../lib/api.js';
+import { createRoom, getRoomInfo } from '../lib/api.js';
 
 export function Landing() {
   const navigate = useNavigate();
@@ -21,10 +21,25 @@ export function Landing() {
     }
   }
 
-  function join(e: React.FormEvent) {
+  async function join(e: React.FormEvent) {
     e.preventDefault();
     const id = code.trim().toLowerCase();
-    if (id) navigate(`/room/${id}`);
+    if (!id) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // A typo'd code would silently auto-create a fresh empty room — check it exists first.
+      const info = await getRoomInfo(id);
+      if (!info.exists) {
+        setError(`Room "${id}" wasn't found — double-check the code.`);
+        setBusy(false);
+        return;
+      }
+      navigate(`/room/${id}`);
+    } catch {
+      setError("Can't reach the server — try again in a moment.");
+      setBusy(false);
+    }
   }
 
   return (
@@ -59,7 +74,8 @@ export function Landing() {
             />
             <button
               type="submit"
-              className="rounded-lg bg-ink-800 px-4 py-2 text-white ring-1 ring-ink-700 hover:bg-ink-700"
+              disabled={busy}
+              className="rounded-lg bg-ink-800 px-4 py-2 text-white ring-1 ring-ink-700 hover:bg-ink-700 disabled:opacity-50"
             >
               Join
             </button>

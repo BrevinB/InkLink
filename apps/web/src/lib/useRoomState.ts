@@ -18,11 +18,15 @@ export interface RoomConnection {
 export function useRoomState(conn: RoomConnection | null): {
   roomState: RoomState | null;
   connected: boolean;
+  /** Set when the server rejected us for good (room full, bad params) — no reconnect is coming. */
+  fatalError: string | null;
   send: (msg: ClientMessage) => void;
 } {
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [connected, setConnected] = useState(false);
+  const [fatalError, setFatalError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const lastErrorRef = useRef<string | null>(null);
 
   const send = useCallback((msg: ClientMessage) => {
     const ws = wsRef.current;
@@ -34,6 +38,8 @@ export function useRoomState(conn: RoomConnection | null): {
     let closedByUs = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
+    setFatalError(null);
+    lastErrorRef.current = null;
 
     const open = () => {
       const qs = new URLSearchParams({
@@ -59,10 +65,17 @@ export function useRoomState(conn: RoomConnection | null): {
         if (!result.success) return;
         const msg: ServerMessage = result.data;
         if (msg.type === 'state') setRoomState(msg.state);
+        else if (msg.type === 'error') lastErrorRef.current = msg.message;
       };
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         setConnected(false);
         if (closedByUs) return;
+        // 1008 = policy violation: the server rejected us on purpose (room full, bad params).
+        // Reconnecting would loop forever against the same rejection — surface it instead.
+        if (ev.code === 1008) {
+          setFatalError(lastErrorRef.current ?? ev.reason ?? 'The server rejected this connection.');
+          return;
+        }
         attempt += 1;
         const delay = Math.min(500 * 2 ** (attempt - 1), 5000);
         reconnectTimer = setTimeout(open, delay);
@@ -80,5 +93,5 @@ export function useRoomState(conn: RoomConnection | null): {
     };
   }, [conn?.roomId, conn?.identity, conn?.name]);
 
-  return { roomState, connected, send };
+  return { roomState, connected, fatalError, send };
 }

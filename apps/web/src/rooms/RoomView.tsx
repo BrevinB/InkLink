@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ConnectionState } from 'livekit-client';
 import type { RoomLayout } from '@inklink/shared';
@@ -37,9 +37,10 @@ export function RoomView() {
   }
 
   const conn = joined ? { roomId, identity, name } : null;
-  const { roomState, connected, send } = useRoomState(conn);
+  const { roomState, connected, fatalError, send } = useRoomState(conn);
   const { participants, state, error, micEnabled, toggleMic } = useLiveKitRoom(lk);
   const identifier = useIdentify();
+  const [rejoining, setRejoining] = useState(false);
 
   async function handleJoin(playerName: string, deviceId: string | undefined) {
     setStoredName(playerName);
@@ -48,6 +49,26 @@ export function RoomView() {
     setLk({ url: tok.url, token: tok.token, deviceId });
     setJoined(true);
   }
+
+  /** Recover from a dropped LiveKit session: mint a fresh token (a new token string re-runs the
+   *  connect effect with a fresh Room) while keeping the chosen camera. */
+  async function rejoin() {
+    setRejoining(true);
+    try {
+      const tok = await getToken(roomId, identity, name);
+      setLk((prev) => ({ url: tok.url, token: tok.token, deviceId: prev?.deviceId }));
+    } catch {
+      /* server unreachable — the button stays for another try */
+    } finally {
+      setRejoining(false);
+    }
+  }
+
+  // A fatal ws rejection (room full) means we're not in this room — stop publishing video too,
+  // otherwise the camera keeps streaming to LiveKit behind the error screen.
+  useEffect(() => {
+    if (fatalError) setLk(null);
+  }, [fatalError]);
 
   if (!joined) {
     return (
@@ -80,6 +101,29 @@ export function RoomView() {
   }
 
   const connecting = state === ConnectionState.Connecting || (!connected && joined);
+  // Video down while the rest of the session is up — initial connect failure (`error` set) or a
+  // mid-session drop (server restart, resume window exceeded). Offer a rejoin instead of freezing.
+  const videoDown = state === ConnectionState.Disconnected && !connecting;
+
+  if (fatalError) {
+    return (
+      <div className="flex h-full flex-col">
+        <div className="grid min-h-0 flex-1 place-items-center px-6 text-center">
+          <div className="max-w-md space-y-3">
+            <p className="text-red-400">Couldn't join this room.</p>
+            <p className="text-sm text-ink-300/60">{fatalError}</p>
+            <button
+              onClick={() => navigate('/')}
+              className="rounded-md bg-ink-800 px-4 py-2 text-sm text-ink-300 ring-1 ring-ink-700 hover:bg-ink-700"
+            >
+              Back to home
+            </button>
+          </div>
+        </div>
+        <Disclaimer />
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -96,6 +140,9 @@ export function RoomView() {
         <span className="ml-2 text-xs text-ink-300/50">
           {state}
           {error ? ` · ${error}` : ''}
+          {!connected && (
+            <span className="text-amber-400/80"> · counters syncing…</span>
+          )}
         </span>
 
         <div className="ml-auto flex items-center gap-2">
@@ -155,11 +202,20 @@ export function RoomView() {
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <main className="min-h-0 flex-1 p-3">
-        {error && state === ConnectionState.Disconnected ? (
+        {videoDown ? (
           <div className="grid h-full place-items-center px-6 text-center">
-            <div className="max-w-md space-y-2">
-              <p className="text-red-400">Couldn't connect to the video server.</p>
-              <p className="text-sm text-ink-300/60">{error}</p>
+            <div className="max-w-md space-y-3">
+              <p className="text-red-400">
+                {error ? "Couldn't connect to the video server." : 'Video connection lost.'}
+              </p>
+              {error && <p className="text-sm text-ink-300/60">{error}</p>}
+              <button
+                onClick={rejoin}
+                disabled={rejoining}
+                className="rounded-md bg-ink-500 px-4 py-2 text-sm text-white hover:bg-ink-500/80 disabled:opacity-50"
+              >
+                {rejoining ? 'Reconnecting…' : 'Reconnect'}
+              </button>
               <p className="text-xs text-ink-300/40">
                 In local dev, make sure <code className="font-mono">livekit-server --dev</code> is
                 running and the API server points at it.
