@@ -13,7 +13,7 @@ up a high-res image** — no more holding cards up to the cam.
 |-------|------|-------|
 | 0 | Scaffold + card-data + pHash index | ✅ done |
 | 1 | Video rooms (LiveKit) | ✅ done |
-| 2 | Click-to-identify (OpenCV.js + pHash + Tesseract.js) | ⬜ next |
+| 2 | Click-to-identify (OpenCV.js + ORB + pHash + Tesseract.js) | ✅ done |
 | 3 | Game aids (lore/turn/ink counters) | ✅ done |
 | 4 | Polish & resilience | ✅ done |
 | Host | Deploy configs (see `DEPLOY.md`) | ✅ ready |
@@ -27,7 +27,7 @@ identify pipeline.
 ## Develop
 
 ```bash
-npm install                 # workspace install (pnpm also works once corepack is fixed)
+npm install                 # workspace install (npm is canonical — package-lock.json is the lockfile)
 npm run build:catalog       # merge legacy per-set JSON -> packages/card-data/src/generated/*
 npm run build:hash-index    # precompute pHash for every local card image (needs sharp)
 npm run smoke               # Phase 0 acceptance check (counts + invariants)

@@ -39,10 +39,13 @@ fly deploy
 **Railway / Render / any Docker host**: point it at `apps/server/Dockerfile` with build context =
 repo root, set the env vars above. Note the public server URL (e.g. `https://inklink-server.fly.dev`).
 
-Local prod-style check:
+Local prod-style check (copies `apps/server/.env.example` → `.env`; `start:prod` loads it):
 ```bash
 npm -w @inklink/server run build && npm -w @inklink/server run start:prod
 ```
+
+> The server refuses to start with `NODE_ENV=production` + the public LiveKit dev keys, and warns
+> if `CORS_ORIGIN` is unset (that would let any site mint tokens against your LiveKit quota).
 
 ## 3. Web (static SPA)
 
@@ -66,5 +69,9 @@ Either way the build command is `npm run build` and the publish dir is `apps/web
 - Recognition (OpenCV.js + Tesseract + pHash) runs entirely in the browser — no server cost per
   click; the server only does rooms/state/tokens, so it stays tiny and cheap.
 - Card images are hotlinked from the Lorcast CDN (`remoteImageUrl`); nothing to host.
-- First load of a room pulls the catalog (~0.7 MB gz) and, on first identify, OpenCV (~3.4 MB gz,
-  cached thereafter).
+- First load of a room pulls the catalog (~0.7 MB gz). The first identify lazily pulls the
+  recognition stack — OpenCV (~3.4 MB gz), ORB descriptors (~11 MB, incompressible), and the ML
+  localizer (~4.3 MB) — roughly 19 MB total, cached by the browser thereafter.
+- Room state (names/lore/turn) is **in-memory only**: a server redeploy or scale-to-zero stop
+  drops in-progress rooms and players re-create them. Machines with open websockets aren't
+  auto-stopped, so this bites on deploys, not mid-game idle.

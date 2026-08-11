@@ -11,14 +11,14 @@ for the identify pipeline.
 - Keep the persistent **"Not affiliated with / endorsed by Disney or Ravensburger"** disclaimer.
 - No content-locking, no ads over card content. Donations/hosting-support only, if ever.
 
-## Commands
-- `pnpm build:catalog` — merge legacy per-set JSONs → `packages/card-data/src/generated/*`.
+## Commands (npm is canonical — `package-lock.json` is the only lockfile)
+- `npm run build:catalog` — merge legacy per-set JSONs → `packages/card-data/src/generated/*`.
   Pure Node, no deps; safe to run anytime.
-- `pnpm build:hash-index` — precompute pHash for every local card image → `packages/phash`.
+- `npm run build:hash-index` — precompute pHash for every local card image → `packages/phash`.
   Needs `sharp`. Run once; commit the output.
-- `pnpm smoke` — load catalog + hash index, print counts (Phase 0 acceptance check).
-- `pnpm test` — Vitest.
-- `pnpm dev` / `pnpm build` — wired up in Phase 1 (web + server).
+- `npm run smoke` — load catalog + hash index, print counts (Phase 0 acceptance check).
+- `npm test` — Vitest.
+- `npm run dev` / `npm run build` — web + server dev, production web build.
 
 ## Layout
 ```

@@ -41,8 +41,8 @@ npm run build        # production web build (sanity that it bundles)
 
 **Expected:**
 - `npm run smoke` ends with `PASS` and prints `2908 cards · 19 sets`, `2339 local · 569 remote-only`,
-  `Hash index: 2339 hashes`.
-- `npm test` → `Test Files 4 passed`, `Tests 37 passed`. This includes the important one:
+  `Hash index: 2331 hashes` (a few manifest entries have no local file on this machine).
+- `npm test` → `Test Files 4 passed`, `Tests 45 passed`. This includes the important one:
   *pHash-alone identifies real card images with no OCR* (proves the matching core works end-to-end).
 - `npm run typecheck` prints nothing and exits 0.
 - `npm run build` ends with `✓ built in …` and lists chunks (the big `opencv-*.js` is expected).
