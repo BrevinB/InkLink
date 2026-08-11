@@ -15,11 +15,13 @@ function makeRoomId(): string {
   return Array.from(randomBytes(6), (b) => ROOM_ALPHABET[b % ROOM_ALPHABET.length]).join('');
 }
 
-const NAME_MAX = 24;
-/** Trim, cap length, and strip control chars from a user-supplied display name. */
-function cleanName(raw: string | undefined): string {
-  // eslint-disable-next-line no-control-regex
-  return (raw ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, NAME_MAX) || 'Player';
+import { cleanName } from './sanitize.js';
+
+const ROOM_ID_MAX = 16;
+/** Normalize a room id identically everywhere (ws + token mint), so the LiveKit room and the
+ *  state room can never diverge on ids longer than the cap. */
+function cleanRoomId(raw: string | undefined): string {
+  return (raw ?? '').trim().slice(0, ROOM_ID_MAX);
 }
 
 const manager = new RoomManager();
@@ -55,10 +57,10 @@ app.post<{ Params: { id: string }; Body: { identity?: string; name?: string } }>
   '/api/rooms/:id/token',
   { config: { rateLimit: { max: 40, timeWindow: '1 minute' } } },
   async (req, reply) => {
-    const { id } = req.params;
+    const id = cleanRoomId(req.params.id);
     const identity = (req.body?.identity ?? '').trim().slice(0, 64);
     const name = cleanName(req.body?.name);
-    if (!identity) return reply.code(400).send({ error: 'identity required' });
+    if (!id || !identity) return reply.code(400).send({ error: 'roomId and identity required' });
     // No server-side room needed to mint a token; the ws /ws handler auto-creates on join.
     const token = await mintToken(id, identity, name);
     return { roomId: id, identity, token, url: livekitUrl };
@@ -70,7 +72,7 @@ app.get<{ Querystring: { roomId?: string; identity?: string; name?: string } }>(
   '/ws',
   { websocket: true },
   (socket, req) => {
-    const roomId = (req.query.roomId ?? '').trim().slice(0, 16);
+    const roomId = cleanRoomId(req.query.roomId);
     const identity = (req.query.identity ?? '').trim().slice(0, 64);
     const name = cleanName(req.query.name);
     if (!roomId || !identity) {
@@ -116,6 +118,20 @@ app.get<{ Querystring: { roomId?: string; identity?: string; name?: string } }>(
 // brief network drop reconnect without losing the room or a player's lore/ink. unref so the timer
 // never keeps the process alive on its own.
 setInterval(() => manager.sweep(90_000), 30_000).unref();
+
+// Prod-safety gates: the well-known dev LiveKit key pair means anyone can forge tokens, and an
+// unset CORS_ORIGIN reflects every origin (any site could mint tokens against the LiveKit quota).
+const isProd = process.env.NODE_ENV === 'production';
+if (isProd && usingDevLiveKit) {
+  app.log.error(
+    'Refusing to start: NODE_ENV=production with the public LiveKit dev key/secret. ' +
+      'Set LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET.',
+  );
+  process.exit(1);
+}
+if (isProd && !process.env.CORS_ORIGIN) {
+  app.log.warn('CORS_ORIGIN is unset — reflecting any origin. Set it to your deployed web URL.');
+}
 
 try {
   await app.listen({ port: config.port, host: config.host });

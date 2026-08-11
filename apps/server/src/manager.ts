@@ -7,10 +7,17 @@ import {
   type ServerMessage,
 } from '@inklink/shared';
 import { addPlayer, applyMessage, createRoomState, hasPlayer, removePlayer } from './roomState.js';
+import { cleanName } from './sanitize.js';
 
 export interface Socket {
   send(data: string): void;
 }
+
+// Player identities are capped at MAX_PLAYERS, but each identity may hold several sockets (tabs).
+// Without these caps an attacker could attach thousands of sockets to one identity and turn every
+// state change into an O(sockets²) broadcast storm — the per-socket flood guard can't see that.
+export const MAX_SOCKETS_PER_ROOM = 12; // 4 players × a few tabs each
+export const MAX_SOCKETS_TOTAL = 1000; // process-wide backstop
 
 interface Room {
   state: RoomState;
@@ -23,6 +30,7 @@ interface Room {
 
 export class RoomManager {
   private rooms = new Map<string, Room>();
+  private totalSockets = 0;
 
   has(roomId: string): boolean {
     return this.rooms.has(roomId);
@@ -47,7 +55,8 @@ export class RoomManager {
     return room;
   }
 
-  /** Returns false (without registering the socket) if the room is full for a new identity. */
+  /** Returns false (without registering the socket) if the room is full for a new identity,
+   *  or the room / process is at its socket cap. */
   join(roomId: string, socket: Socket, identity: string, name: string): boolean {
     const room = this.ensureRoom(roomId);
     const isExisting = hasPlayer(room.state, identity);
@@ -55,7 +64,12 @@ export class RoomManager {
       this.sendTo(socket, { type: 'error', message: `Room is full (max ${MAX_PLAYERS} players).` });
       return false;
     }
+    if (room.sockets.size >= MAX_SOCKETS_PER_ROOM || this.totalSockets >= MAX_SOCKETS_TOTAL) {
+      this.sendTo(socket, { type: 'error', message: 'Too many connections — close other tabs.' });
+      return false;
+    }
     room.sockets.set(socket, identity);
+    this.totalSockets++;
     room.disconnectedAt.delete(identity); // back online within grace -> keep existing slot/state
     room.state = addPlayer(room.state, identity, name);
     this.sendTo(socket, { type: 'state', state: room.state });
@@ -91,7 +105,8 @@ export class RoomManager {
     const room = this.rooms.get(roomId);
     if (!room) return;
     if (msg.type === 'join') {
-      room.state = addPlayer(room.state, identity, msg.name);
+      // Same hygiene as the upgrade/REST paths — a post-connect join must not bypass the name cap.
+      room.state = addPlayer(room.state, identity, cleanName(msg.name));
     } else {
       room.state = applyMessage(room.state, msg, identity);
     }
@@ -102,7 +117,7 @@ export class RoomManager {
     const room = this.rooms.get(roomId);
     if (!room) return;
     const identity = room.sockets.get(socket);
-    room.sockets.delete(socket);
+    if (room.sockets.delete(socket)) this.totalSockets--;
     // Retain the player slot (lore/ink) for the grace window so a reconnect keeps state.
     if (identity && !this.isStillConnected(room, identity)) {
       room.disconnectedAt.set(identity, Date.now());

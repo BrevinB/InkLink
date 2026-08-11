@@ -7,7 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/server.mjs --external:fastify --external:@fastify/cors --external:@fastify/websocket --external:@fastify/rate-limit --external:livekit-server-sdk",
-    "start:prod": "node dist/server.mjs"
+    "start:prod": "node --env-file-if-exists=.env dist/server.mjs"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",

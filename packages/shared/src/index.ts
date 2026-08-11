@@ -53,7 +53,7 @@ export type IdentifyResult = z.infer<typeof IdentifyResultSchema>;
 
 // Server <-> client realtime messages (counters / turn / layout). Last-write-wins.
 export const ClientMessageSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('join'), name: z.string() }),
+  z.object({ type: z.literal('join'), name: z.string().max(64) }),
   z.object({ type: z.literal('setLore'), playerId: z.string(), lore: z.number().int().min(0) }),
   z.object({ type: z.literal('adjustLore'), playerId: z.string(), delta: z.number().int() }),
   z.object({ type: z.literal('setInk'), playerId: z.string(), inkAvailable: z.number().int().min(0) }),

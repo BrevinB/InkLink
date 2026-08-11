@@ -89,6 +89,8 @@ export function applyMessage(
         ),
       };
     case 'setTurn':
+      // Only a current player can hold the turn — otherwise turn highlighting points at nobody.
+      if (!hasPlayer(state, msg.activePlayerId)) return state;
       return { ...state, turn: { activePlayerId: msg.activePlayerId, turnNumber: msg.turnNumber } };
     case 'nextTurn': {
       if (state.players.length === 0) return state;

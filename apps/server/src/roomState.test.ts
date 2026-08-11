@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { addPlayer, applyMessage, createRoomState, removePlayer } from './roomState.js';
-import { RoomManager, type Socket } from './manager.js';
+import { MAX_SOCKETS_PER_ROOM, RoomManager, type Socket } from './manager.js';
 
 describe('roomState reducers', () => {
   it('first player becomes the active turn', () => {
@@ -63,6 +63,13 @@ describe('roomState reducers', () => {
     expect(s.turn).toEqual({ activePlayerId: 'b', turnNumber: 1 });
     s = applyMessage(s, { type: 'nextTurn' }, 'b');
     expect(s.turn).toEqual({ activePlayerId: 'a', turnNumber: 2 }); // wraps around
+  });
+
+  it('setTurn ignores a player id that is not in the room', () => {
+    let s = addPlayer(createRoomState('r1'), 'a', 'Ann');
+    s = applyMessage(s, { type: 'setTurn', activePlayerId: 'ghost', turnNumber: 3 }, 'a');
+    expect(s.turn.activePlayerId).toBe('a');
+    expect(s.turn.turnNumber).toBe(0);
   });
 
   it('resetGame zeroes counters and resets the turn', () => {
@@ -144,6 +151,32 @@ describe('RoomManager', () => {
     m.sweep(-1); // any room empty of sockets is "old enough"
     expect(m.has('ghost')).toBe(false);
     expect(m.has('live')).toBe(true);
+  });
+
+  it('caps sockets per room even when identities already exist (broadcast-storm guard)', () => {
+    const m = new RoomManager();
+    for (let i = 0; i < MAX_SOCKETS_PER_ROOM; i++) {
+      expect(m.join('r1', mockSocket(), 'a', 'Ann')).toBe(true); // one identity, many tabs
+    }
+    const overflow = mockSocket();
+    expect(m.join('r1', overflow, 'a', 'Ann')).toBe(false);
+    expect(JSON.parse(overflow.sent.at(-1)!).type).toBe('error');
+    // Freed slots become usable again after a leave.
+    const rooms = m as unknown as { rooms: Map<string, { sockets: Map<Socket, string> }> };
+    const anySocket = [...rooms.rooms.get('r1')!.sockets.keys()][0]!;
+    m.leave('r1', anySocket);
+    expect(m.join('r1', mockSocket(), 'a', 'Ann')).toBe(true);
+  });
+
+  it('sanitizes names arriving via post-connect ws join messages', () => {
+    const m = new RoomManager();
+    const s1 = mockSocket();
+    m.join('r1', s1, 'a', 'Ann');
+    m.message('r1', 'a', { type: 'join', name: '\x00\x01evil' + 'x'.repeat(60) });
+    const state = JSON.parse(s1.sent.at(-1)!).state;
+    const name = state.players.find((p: any) => p.id === 'a').name;
+    expect(name.length).toBeLessThanOrEqual(24);
+    expect(name).not.toMatch(/[\x00-\x1f\x7f]/); // eslint-disable-line no-control-regex
   });
 
   it('keeps a player while another tab of theirs is still connected', () => {
