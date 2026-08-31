@@ -73,6 +73,10 @@ app's `setNumber` sort — Fabled released before Archazia's/Jafar).
 **5 sets have NO local images** (remote Lorcast CDN only): EPCOT, Promo Set 3,
 Lorcana Challenge Year 3, Winterspell, Wilds Unknown.
 
+The committed pHash and ORB recognition indexes still cover these cards: their public Lorcast
+images are downloaded into a temporary build cache when the index scripts run with
+`INCLUDE_REMOTE_IMAGES=1`. No remote image is needed while matching in the browser.
+
 ## Images: `Resources/CardImages/<slug>/`
 
 ~5,546 files total. **AVIF is primary** (3,077); JPG duplicates exist for most older sets

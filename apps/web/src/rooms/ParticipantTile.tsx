@@ -27,6 +27,8 @@ interface Props {
     c1x: number,
     c1y: number,
   ) => void;
+  /** Begin loading the optional recognition stack when the user shows intent to scan. */
+  onPrepareIdentify?: () => void;
   /** True while an identify is in flight — shows a marker at the click so you keep watching the game. */
   busy?: boolean;
 }
@@ -46,6 +48,7 @@ export function ParticipantTile({
   onClick,
   onIdentify,
   onIdentifyRegion,
+  onPrepareIdentify,
   busy,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -73,6 +76,7 @@ export function ParticipantTile({
     // onClick, and onPointerUp needs a start point to reach its click fallback.
     if (!canIdentify && !canDrag && !onClick) return;
     dragStart.current = { x: e.clientX, y: e.clientY };
+    if (canIdentify || canDrag) onPrepareIdentify?.();
     // Ask for full-res delivery now so the high layer is arriving by the time frames are sampled.
     if (canIdentify || canDrag) info.boostQuality?.();
   }
@@ -128,6 +132,7 @@ export function ParticipantTile({
   return (
     <div
       ref={containerRef}
+      onPointerEnter={canIdentify || canDrag ? onPrepareIdentify : undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

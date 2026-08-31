@@ -66,6 +66,10 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
 export const ServerMessageSchema = z.discriminatedUnion('type', [
+  // Per-WebSocket capability used to mint a LiveKit token. The server binds it to this admitted
+  // socket's room + identity and revokes it when the socket closes, so the public token endpoint
+  // cannot be used to bypass room capacity or impersonate another participant.
+  z.object({ type: z.literal('admitted'), ticket: z.string().min(32).max(128) }),
   z.object({ type: z.literal('state'), state: RoomStateSchema }),
   z.object({ type: z.literal('error'), message: z.string() }),
 ]);

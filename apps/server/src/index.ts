@@ -25,9 +25,9 @@ function cleanRoomId(raw: string | undefined): string {
 }
 
 const manager = new RoomManager();
-// trustProxy: behind Railway/Vercel the real client IP is in X-Forwarded-For — needed so rate
-// limiting keys on the actual user, not the proxy.
-const app = Fastify({ logger: true, trustProxy: true });
+// Fly is the single proxy hop in front of this process. Trusting exactly one hop obtains the real
+// client IP without accepting an attacker-supplied leftmost X-Forwarded-For value.
+const app = Fastify({ logger: true, trustProxy: 1 });
 
 await app.register(cors, { origin: config.corsOrigin });
 await app.register(websocket);
@@ -53,15 +53,23 @@ app.get<{ Params: { id: string } }>('/api/rooms/:id', async (req) => {
 
 // Mint a LiveKit join token. Auto-creates the room so shared links always work.
 // Rate-limited per IP: token minting is what consumes the LiveKit quota, so cap the burst.
-app.post<{ Params: { id: string }; Body: { identity?: string; name?: string } }>(
+app.post<{
+  Params: { id: string };
+  Body: { identity?: string; name?: string; ticket?: string };
+}>(
   '/api/rooms/:id/token',
   { config: { rateLimit: { max: 40, timeWindow: '1 minute' } } },
   async (req, reply) => {
     const id = cleanRoomId(req.params.id);
     const identity = (req.body?.identity ?? '').trim().slice(0, 64);
     const name = cleanName(req.body?.name);
-    if (!id || !identity) return reply.code(400).send({ error: 'roomId and identity required' });
-    // No server-side room needed to mint a token; the ws /ws handler auto-creates on join.
+    const ticket = (req.body?.ticket ?? '').trim();
+    if (!id || !identity || !ticket) {
+      return reply.code(400).send({ error: 'roomId, identity, and admission ticket required' });
+    }
+    if (!manager.canMintToken(id, identity, ticket)) {
+      return reply.code(403).send({ error: 'Join the room before requesting a video token' });
+    }
     const token = await mintToken(id, identity, name);
     return { roomId: id, identity, token, url: livekitUrl };
   },
@@ -80,11 +88,13 @@ app.get<{ Querystring: { roomId?: string; identity?: string; name?: string } }>(
       return;
     }
 
-    const admitted = manager.join(roomId, socket, identity, name);
+    const ticket = randomBytes(32).toString('base64url');
+    const admitted = manager.join(roomId, socket, identity, name, ticket);
     if (!admitted) {
       socket.close(1008, 'room full');
       return;
     }
+    socket.send(JSON.stringify({ type: 'admitted', ticket }));
 
     // Per-socket flood guard: counters/turn changes are infrequent, so cap to ~30 msgs/sec and
     // drop the overflow (a malicious or buggy client can't spam the room's shared state).
@@ -130,7 +140,12 @@ if (isProd && usingDevLiveKit) {
   process.exit(1);
 }
 if (isProd && !process.env.CORS_ORIGIN) {
-  app.log.warn('CORS_ORIGIN is unset — reflecting any origin. Set it to your deployed web URL.');
+  app.log.error('Refusing to start: CORS_ORIGIN must be set to the deployed web origin.');
+  process.exit(1);
+}
+if (isProd && !livekitUrl.startsWith('wss://')) {
+  app.log.error('Refusing to start: production LIVEKIT_URL must use wss://.');
+  process.exit(1);
 }
 
 try {

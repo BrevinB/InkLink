@@ -15,11 +15,11 @@ primary_region = "iad"
 [http_service]
   internal_port = 8080
   force_https = true
-  # Room state is in-memory: machines with open websockets aren't auto-stopped, but a deploy or
-  # an idle stop drops any lingering rooms. Fine for beta; bump min_machines_running to keep warm.
+  # Room state is in-memory. Keep exactly one machine warm: scaling to zero loses state/cold-starts,
+  # while scaling above one would split rooms between independent process-local registries.
   auto_stop_machines = "stop"
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
 
   [[http_service.checks]]
     interval = "30s"
@@ -30,4 +30,4 @@ primary_region = "iad"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "256mb"
+  memory = "512mb"

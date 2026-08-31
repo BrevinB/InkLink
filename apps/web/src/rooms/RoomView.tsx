@@ -28,6 +28,8 @@ export function RoomView() {
   const [name, setName] = useState(getStoredName());
   const [joined, setJoined] = useState(false);
   const [lk, setLk] = useState<LiveKitConnectOptions | null>(null);
+  const [deviceId, setDeviceId] = useState<string | undefined>();
+  const [videoAuthError, setVideoAuthError] = useState<string | null>(null);
   const [showCounters, setShowCounters] = useState(true);
   const [showSetup, setShowSetup] = useState(() => localStorage.getItem(SETUP_SEEN_KEY) !== '1');
 
@@ -37,28 +39,50 @@ export function RoomView() {
   }
 
   const conn = joined ? { roomId, identity, name } : null;
-  const { roomState, connected, fatalError, send } = useRoomState(conn);
-  const { participants, state, error, micEnabled, toggleMic } = useLiveKitRoom(lk);
+  const { roomState, connected, admissionTicket, fatalError, send } = useRoomState(conn);
+  const { participants, state, error, cameraError, micEnabled, toggleMic } = useLiveKitRoom(lk);
   const identifier = useIdentify();
   const [rejoining, setRejoining] = useState(false);
 
   async function handleJoin(playerName: string, deviceId: string | undefined) {
     setStoredName(playerName);
     setName(playerName);
-    const tok = await getToken(roomId, identity, playerName);
-    setLk({ url: tok.url, token: tok.token, deviceId });
+    setDeviceId(deviceId);
+    setVideoAuthError(null);
     setJoined(true);
   }
+
+  // Join the state room first. The server sends a capability only after accepting this socket;
+  // presenting that capability is what authorizes a LiveKit token for the same room + identity.
+  useEffect(() => {
+    if (!joined || !admissionTicket || lk || fatalError) return;
+    let cancelled = false;
+    setVideoAuthError(null);
+    getToken(roomId, identity, name, admissionTicket)
+      .then((tok) => {
+        if (!cancelled) setLk({ url: tok.url, token: tok.token, deviceId });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setVideoAuthError(err instanceof Error ? err.message : 'Failed to authorize video');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [joined, admissionTicket, lk, fatalError, roomId, identity, name, deviceId]);
 
   /** Recover from a dropped LiveKit session: mint a fresh token (a new token string re-runs the
    *  connect effect with a fresh Room) while keeping the chosen camera. */
   async function rejoin() {
     setRejoining(true);
+    setVideoAuthError(null);
     try {
-      const tok = await getToken(roomId, identity, name);
-      setLk((prev) => ({ url: tok.url, token: tok.token, deviceId: prev?.deviceId }));
-    } catch {
-      /* server unreachable — the button stays for another try */
+      if (!admissionTicket) throw new Error('Waiting for room admission');
+      const tok = await getToken(roomId, identity, name, admissionTicket);
+      setLk((prev) => ({ url: tok.url, token: tok.token, deviceId: prev?.deviceId ?? deviceId }));
+    } catch (err) {
+      setVideoAuthError(err instanceof Error ? err.message : 'Failed to authorize video');
     } finally {
       setRejoining(false);
     }
@@ -100,7 +124,10 @@ export function RoomView() {
     }
   }
 
-  const connecting = state === ConnectionState.Connecting || (!connected && joined);
+  const connecting =
+    state === ConnectionState.Connecting ||
+    (!connected && joined) ||
+    (!lk && !videoAuthError && !fatalError);
   // Video down while the rest of the session is up — initial connect failure (`error` set) or a
   // mid-session drop (server restart, resume window exceeded). Offer a rejoin instead of freezing.
   const videoDown = state === ConnectionState.Disconnected && !connecting;
@@ -140,6 +167,7 @@ export function RoomView() {
         <span className="ml-2 text-xs text-ink-300/50">
           {state}
           {error ? ` · ${error}` : ''}
+          {cameraError ? ` · camera: ${cameraError}` : ''}
           {!connected && (
             <span className="text-amber-400/80"> · counters syncing…</span>
           )}
@@ -206,9 +234,13 @@ export function RoomView() {
           <div className="grid h-full place-items-center px-6 text-center">
             <div className="max-w-md space-y-3">
               <p className="text-red-400">
-                {error ? "Couldn't connect to the video server." : 'Video connection lost.'}
+                {error || videoAuthError
+                  ? "Couldn't connect to the video server."
+                  : 'Video connection lost.'}
               </p>
-              {error && <p className="text-sm text-ink-300/60">{error}</p>}
+              {(error || videoAuthError) && (
+                <p className="text-sm text-ink-300/60">{error ?? videoAuthError}</p>
+              )}
               <button
                 onClick={rejoin}
                 disabled={rejoining}
@@ -233,6 +265,7 @@ export function RoomView() {
             onIdentifyRegion={(video, x0, y0, x1, y1) =>
               identifier.identifyRegion(video, x0, y0, x1, y1)
             }
+            onPrepareIdentify={identifier.prepare}
             busy={identifier.status === 'working' || identifier.status === 'loading'}
           />
         )}

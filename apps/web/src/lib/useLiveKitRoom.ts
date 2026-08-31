@@ -83,18 +83,28 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
   room: Room | null;
   participants: ParticipantInfo[];
   state: ConnectionState;
+  /** LiveKit transport/session failure. */
   error: string | null;
+  /** Camera acquisition/publish failure; the room itself may still be connected. */
+  cameraError: string | null;
   micEnabled: boolean;
   toggleMic: () => void;
 } {
   const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
   const [state, setState] = useState<ConnectionState>(ConnectionState.Disconnected);
   const [error, setError] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [micEnabled, setMicEnabled] = useState(false);
   const roomRef = useRef<Room | null>(null);
 
   useEffect(() => {
-    if (!opts) return;
+    if (!opts) {
+      setParticipants([]);
+      setState(ConnectionState.Disconnected);
+      setError(null);
+      setCameraError(null);
+      return;
+    }
     const room = new Room({
       adaptiveStream: true,
       dynacast: true,
@@ -111,6 +121,7 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
     let cancelled = false;
     // A fresh Room starts with the mic off and no connect error — reflect that (matters on rejoin).
     setError(null);
+    setCameraError(null);
     setMicEnabled(false);
 
     const update = () => setParticipants(snapshot(room));
@@ -153,7 +164,14 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
     (async () => {
       try {
         await room.connect(opts.url, opts.token);
-        if (cancelled) return;
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'Failed to connect');
+        return;
+      }
+      if (cancelled) return;
+      update(); // A camera-less participant is still connected and can see the table.
+
+      try {
         // Capture at 1080p, not 720p: card recognition matches art features, and resolution is the
         // single biggest accuracy lever for the common across-the-table webcam (a card that's ~125px
         // at 720p is ~190px at 1080p — the difference between unrecognizable and recognizable). The
@@ -164,10 +182,12 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
           true,
           opts.deviceId ? { deviceId: opts.deviceId, resolution } : { resolution },
         );
-        if (cancelled) return;
-        update();
+        if (!cancelled) update();
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'Failed to connect');
+        if (!cancelled) {
+          setCameraError(e instanceof Error ? e.message : 'Could not start the camera');
+          update();
+        }
       }
     })();
 
@@ -197,5 +217,13 @@ export function useLiveKitRoom(opts: LiveKitConnectOptions | null): {
     setMicEnabled(roomRef.current?.localParticipant.isMicrophoneEnabled ?? false);
   }, []);
 
-  return { room: roomRef.current, participants, state, error, micEnabled, toggleMic };
+  return {
+    room: roomRef.current,
+    participants,
+    state,
+    error,
+    cameraError,
+    micEnabled,
+    toggleMic,
+  };
 }

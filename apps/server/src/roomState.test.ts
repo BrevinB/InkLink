@@ -144,6 +144,19 @@ describe('RoomManager', () => {
     expect(m.playerCount('r1')).toBe(4);
   });
 
+  it('binds media-token admission to a live socket, room, identity, and ticket', () => {
+    const m = new RoomManager();
+    const socket = mockSocket();
+    expect(m.join('r1', socket, 'a', 'Ann', 'ticket-a')).toBe(true);
+    expect(m.canMintToken('r1', 'a', 'ticket-a')).toBe(true);
+    expect(m.canMintToken('r2', 'a', 'ticket-a')).toBe(false);
+    expect(m.canMintToken('r1', 'b', 'ticket-a')).toBe(false);
+    expect(m.canMintToken('r1', 'a', 'made-up-ticket')).toBe(false);
+
+    m.leave('r1', socket);
+    expect(m.canMintToken('r1', 'a', 'ticket-a')).toBe(false);
+  });
+
   it('sweep reclaims never-joined rooms but keeps occupied ones', () => {
     const m = new RoomManager();
     m.ensureRoom('ghost'); // REST-created, no socket ever connects

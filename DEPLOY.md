@@ -3,8 +3,8 @@
 Three pieces: **LiveKit** (media SFU) · **server** (rooms/state/token, Fastify) · **web**
 (static React SPA). The web and server are deployed separately; both point at LiveKit.
 
-> Free-tier friendly: LiveKit Cloud + Fly.io/Railway + Vercel/Netlify all have free plans that
-> comfortably host a few play-pods. Keep it free and unpaywalled per the Community Code.
+> Low-cost beta setup: LiveKit Cloud's entry plan + one small Fly.io machine + Vercel Hobby.
+> Keep the app itself free and unpaywalled per the Community Code.
 
 ## 1. LiveKit (media)
 
@@ -28,28 +28,33 @@ Required env / secrets:
 | `CORS_ORIGIN` | your web URL, e.g. `https://inklink.vercel.app` |
 | `PORT` | injected by the host (8080 in the image) |
 
-**Fly.io** (config: `fly.toml`, deploy from repo root):
+**Fly.io** is the canonical backend host (config: `fly.toml`, deploy from repo root):
 ```bash
-fly launch --no-deploy           # or `fly apps create inklink-server`
+# `inklink-server` has already been created in the Brevin Blalock Fly organization.
 fly secrets set LIVEKIT_URL=wss://<you>.livekit.cloud \
   LIVEKIT_API_KEY=... LIVEKIT_API_SECRET=... CORS_ORIGIN=https://<your-web-domain>
 fly deploy
+fly scale count 1                # required while room state is process-local
+fly status
+curl https://<your-fly-app>.fly.dev/health
 ```
 
-**Railway / Render / any Docker host**: point it at `apps/server/Dockerfile` with build context =
-repo root, set the env vars above. Note the public server URL (e.g. `https://inklink-server.fly.dev`).
+The checked-in config keeps one 512 MB shared-CPU machine warm. Do not scale above one until room
+state moves to a shared store; two machines would hold independent views of the same room.
 
 Local prod-style check (copies `apps/server/.env.example` → `.env`; `start:prod` loads it):
 ```bash
 npm -w @inklink/server run build && npm -w @inklink/server run start:prod
 ```
 
-> The server refuses to start with `NODE_ENV=production` + the public LiveKit dev keys, and warns
-> if `CORS_ORIGIN` is unset (that would let any site mint tokens against your LiveKit quota).
+> The server refuses to start in production with public LiveKit dev keys, a non-`wss://` LiveKit
+> URL, or an unset `CORS_ORIGIN`.
 
 ## 3. Web (static SPA)
 
 Build outputs `apps/web/dist`. Set **`VITE_SERVER_URL`** (build-time) to the server URL from step 2.
+Production builds intentionally fail when it is absent, preventing a localhost API URL from being
+published by accident.
 
 **Vercel** (config: `vercel.json`): import the repo, set env `VITE_SERVER_URL=https://<server>`,
 deploy. The included `rewrites` make `/room/:id` work on refresh.
@@ -62,6 +67,7 @@ Either way the build command is `npm run build` and the publish dir is `apps/web
 - [ ] `CORS_ORIGIN` on the server == the deployed web origin (exact, incl. https).
 - [ ] `VITE_SERVER_URL` on the web == the deployed server origin.
 - [ ] `LIVEKIT_URL` is `wss://` (browsers block `ws://` from an https page).
+- [ ] Fly has exactly one machine and `/health` reports `ok: true`.
 - [ ] Open the web URL, create a room, share the link, confirm two devices see each other +
       click-to-identify works.
 
@@ -72,6 +78,7 @@ Either way the build command is `npm run build` and the publish dir is `apps/web
 - First load of a room pulls the catalog (~0.7 MB gz). The first identify lazily pulls the
   recognition stack — OpenCV (~3.4 MB gz), ORB descriptors (~11 MB, incompressible), and the ML
   localizer (~4.3 MB) — roughly 19 MB total, cached by the browser thereafter.
-- Room state (names/lore/turn) is **in-memory only**: a server redeploy or scale-to-zero stop
-  drops in-progress rooms and players re-create them. Machines with open websockets aren't
-  auto-stopped, so this bites on deploys, not mid-game idle.
+- Room state (names/lore/turn) is **in-memory only**: a server redeploy drops in-progress rooms.
+  The Fly config keeps one machine warm; do not horizontally scale until state is shared.
+- A LiveKit token is minted only after the state WebSocket admits the participant. The socket-bound
+  admission ticket prevents callers from bypassing the room-size limit through the token endpoint.

@@ -34,18 +34,20 @@ Run these first. If they're green, the data pipeline, recognition core, and serv
 
 ```bash
 npm run smoke        # catalog + image manifest + hash index invariants
-npm test             # 37 unit/integration tests
+npm test             # 46 unit/integration tests
 npm run typecheck    # full TypeScript check across all packages
-npm run build        # production web build (sanity that it bundles)
+VITE_SERVER_URL=https://example.invalid npm run build  # production web bundle sanity check
 ```
 
 **Expected:**
 - `npm run smoke` ends with `PASS` and prints `2908 cards · 19 sets`, `2339 local · 569 remote-only`,
-  `Hash index: 2331 hashes` (a few manifest entries have no local file on this machine).
-- `npm test` → `Test Files 4 passed`, `Tests 45 passed`. This includes the important one:
+  and full 2,908-card pHash + ORB coverage.
+- `npm test` → `Test Files 4 passed`, `Tests 46 passed`. This includes the important one:
   *pHash-alone identifies real card images with no OCR* (proves the matching core works end-to-end).
 - `npm run typecheck` prints nothing and exits 0.
-- `npm run build` ends with `✓ built in …` and lists chunks (the big `opencv-*.js` is expected).
+- The configured build ends with `✓ built in …` and lists chunks (the big `opencv-*.js` is
+  expected). An unconfigured production build intentionally fails instead of shipping a localhost
+  backend URL.
 
 > What this does **not** test: live video, the in-browser camera→OpenCV→OCR pipeline, and the
 > Docker image. Those need a browser/camera and are covered below.
@@ -157,8 +159,8 @@ VITE_SERVER_URL=https://<server-tunnel> npm run dev:web
 Open the **web https URL** on both devices. (LiveKit dev server is also `ws://` — for a fully
 remote test you'll want LiveKit Cloud, see Option 2.)
 
-**Option 2 — Deploy it (most realistic).** Follow `DEPLOY.md`: LiveKit Cloud (free) + the server on
-Fly/Railway + the web on Vercel/Netlify. You get real `https`/`wss`, and any two devices on any
+**Option 2 — Deploy it (most realistic).** Follow `DEPLOY.md`: LiveKit Cloud + the server on
+Fly + the web on Vercel. You get real `https`/`wss`, and any two devices on any
 network can join by link — which is the actual product. This is the recommended way to test the
 "friends across the world" scenario.
 

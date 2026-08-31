@@ -1,7 +1,7 @@
 // React hook tying a click to the identify pipeline, plus history and manual/alternate selection.
 // Lazily loads the catalog (1.5MB) and warms OpenCV/Tesseract on first use so the landing page
 // stays light.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { IdentifyResult } from '@inklink/shared';
 import { cards, sets, imageUrl } from '@inklink/card-data';
 import { buildCatalogIndex, type CatalogIndex } from './catalogIndex.js';
@@ -39,6 +39,8 @@ export interface UseIdentify {
   pinned: IdentifyResult[];
   isOpen: boolean;
   index: CatalogIndex | null;
+  /** Start loading recognition dependencies in response to user intent (hover/press). */
+  prepare: () => void;
   identify: (video: HTMLVideoElement, clientX: number, clientY: number) => Promise<void>;
   identifyRegion: (
     video: HTMLVideoElement,
@@ -64,9 +66,9 @@ export function useIdentify(): UseIdentify {
   const indexRef = useRef<CatalogIndex | null>(null);
   const busyRef = useRef(false);
 
-  // Warm the OpenCV worker + OCR worker as soon as the room view mounts, so the (slow) wasm
-  // compiles are usually done before the first click instead of stalling it.
-  useEffect(() => {
+  // Recognition is a large optional payload. Warm it when the user points at a video tile instead
+  // of on every room visit; ensureIndex repeats this safely for touch-first devices.
+  const prepare = useCallback(() => {
     warmCv();
     warmOcr();
   }, []);
@@ -74,13 +76,12 @@ export function useIdentify(): UseIdentify {
   const ensureIndex = useCallback(async (): Promise<CatalogIndex> => {
     if (indexRef.current) return indexRef.current;
     setStatus('loading');
-    warmCv();
-    warmOcr();
+    prepare();
     const built = buildCatalogIndex(cards, sets);
     indexRef.current = built;
     setIndex(built);
     return built;
-  }, []);
+  }, [prepare]);
 
   const pushHistory = useCallback((r: IdentifyResult) => {
     setHistory((prev) => [r, ...prev.filter((h) => h.cardId !== r.cardId)].slice(0, HISTORY_MAX));
@@ -171,6 +172,7 @@ export function useIdentify(): UseIdentify {
     pinned,
     isOpen,
     index,
+    prepare,
     identify,
     identifyRegion,
     selectAlternate,

@@ -29,11 +29,12 @@ export async function getToken(
   roomId: string,
   identity: string,
   name: string,
+  ticket: string,
 ): Promise<TokenResponse> {
   const res = await fetch(`${SERVER_URL}/api/rooms/${encodeURIComponent(roomId)}/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ identity, name }),
+    body: JSON.stringify({ identity, name, ticket }),
   });
   if (!res.ok) throw new Error(`Failed to get token (${res.status})`);
   return res.json();

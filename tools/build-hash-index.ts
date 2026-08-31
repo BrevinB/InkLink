@@ -14,13 +14,21 @@ const REPO = join(__dirname, '..');
 const LEGACY_ROOT =
   process.env.LEGACY_ROOT || '/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper';
 const IMG_ROOT = join(LEGACY_ROOT, 'Resources', 'CardImages');
+const INCLUDE_REMOTE = process.env.INCLUDE_REMOTE_IMAGES === '1';
+const REMOTE_CACHE_DIR = process.env.REMOTE_CACHE_DIR || '/tmp/inklink-card-index-cache';
 
 const manifest = JSON.parse(
   readFileSync(join(REPO, 'packages/card-data/src/generated/manifest.json'), 'utf8'),
 ) as {
   images: Record<
     string,
-    { hasLocal: boolean; localDir?: string; localFile?: string; variant: string }
+    {
+      hasLocal: boolean;
+      localDir?: string;
+      localFile?: string;
+      remote?: string | null;
+      variant: string;
+    }
   >;
 };
 const catalog = JSON.parse(
@@ -44,6 +52,26 @@ async function hashFile(path: string): Promise<string> {
   return computePHash(gray);
 }
 
+async function imagePath(
+  cardId: string,
+  image: (typeof manifest.images)[string],
+): Promise<string | null> {
+  if (image.hasLocal && image.localDir && image.localFile) {
+    const local = join(IMG_ROOT, image.localDir, image.localFile);
+    if (existsSync(local)) return local;
+  }
+  if (!INCLUDE_REMOTE || !image.remote) return null;
+
+  mkdirSync(REMOTE_CACHE_DIR, { recursive: true });
+  const safeId = cardId.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180);
+  const cached = join(REMOTE_CACHE_DIR, `${safeId}.img`);
+  if (existsSync(cached)) return cached;
+  const response = await fetch(image.remote);
+  if (!response.ok) throw new Error(`image download returned ${response.status}`);
+  writeFileSync(cached, Buffer.from(await response.arrayBuffer()));
+  return cached;
+}
+
 async function main() {
   const entries: HashEntry[] = [];
   let skipped = 0;
@@ -53,16 +81,12 @@ async function main() {
   for (const cardId of ids) {
     const m = manifest.images[cardId]!;
     if (++i % 250 === 0) process.stdout.write(`  ${i}/${ids.length}\r`);
-    if (!m.hasLocal || !m.localDir || !m.localFile) {
-      skipped++;
-      continue;
-    }
-    const path = join(IMG_ROOT, m.localDir, m.localFile);
-    if (!existsSync(path)) {
-      skipped++;
-      continue;
-    }
     try {
+      const path = await imagePath(cardId, m);
+      if (!path) {
+        skipped++;
+        continue;
+      }
       const hash = await hashFile(path);
       const meta = cardMeta.get(cardId);
       entries.push({
@@ -88,7 +112,9 @@ async function main() {
     entries,
   };
   writeFileSync(join(outDir, 'index.json'), JSON.stringify(file));
-  console.log(`\n✓ hash index: ${entries.length} hashed, ${skipped} skipped (no local image), ${failed} failed`);
+  console.log(
+    `\n✓ hash index: ${entries.length} hashed, ${skipped} skipped (no usable image), ${failed} failed`,
+  );
   console.log(`  output: ${join(outDir, 'index.json')}`);
 }
 

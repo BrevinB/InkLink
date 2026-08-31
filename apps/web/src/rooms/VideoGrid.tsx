@@ -21,6 +21,7 @@ interface Props {
     c1x: number,
     c1y: number,
   ) => void;
+  onPrepareIdentify?: () => void;
   busy?: boolean;
 }
 
@@ -31,7 +32,15 @@ const GRID_COLS: Record<number, string> = {
   4: 'grid-cols-1 sm:grid-cols-2',
 };
 
-export function VideoGrid({ seats, layout, activePlayerId, onIdentify, onIdentifyRegion, busy }: Props) {
+export function VideoGrid({
+  seats,
+  layout,
+  activePlayerId,
+  onIdentify,
+  onIdentifyRegion,
+  onPrepareIdentify,
+  busy,
+}: Props) {
   const [focusId, setFocusId] = useState<string>(activePlayerId);
 
   // Keep the focused seat valid: prefer an explicit pick, else the active-turn player, else first.
@@ -68,6 +77,7 @@ export function VideoGrid({ seats, layout, activePlayerId, onIdentify, onIdentif
             lore={s.lore}
             onIdentify={onIdentify}
             onIdentifyRegion={onIdentifyRegion}
+            onPrepareIdentify={onPrepareIdentify}
             busy={busy}
           />
         ))}
@@ -88,6 +98,7 @@ export function VideoGrid({ seats, layout, activePlayerId, onIdentify, onIdentif
             lore={focused.lore}
             onIdentify={onIdentify}
             onIdentifyRegion={onIdentifyRegion}
+            onPrepareIdentify={onPrepareIdentify}
             busy={busy}
           />
         )}

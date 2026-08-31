@@ -30,9 +30,14 @@ identify pipeline.
 npm install                 # workspace install (npm is canonical — package-lock.json is the lockfile)
 npm run build:catalog       # merge legacy per-set JSON -> packages/card-data/src/generated/*
 npm run build:hash-index    # precompute pHash for every local card image (needs sharp)
+npm run build:orb-index     # precompute visual descriptors for card recognition
 npm run smoke               # Phase 0 acceptance check (counts + invariants)
 npm test                    # vitest
 ```
+
+Set `INCLUDE_REMOTE_IMAGES=1` for either recognition-index command to download and cache public
+remote images for sets missing from the legacy local image library. The committed indexes were
+built this way and cover all 2,908 catalog cards.
 
 ### Running the rooms (Phase 1)
 

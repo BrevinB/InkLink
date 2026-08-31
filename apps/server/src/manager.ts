@@ -28,8 +28,16 @@ interface Room {
   disconnectedAt: Map<string, number>;
 }
 
+interface Admission {
+  roomId: string;
+  identity: string;
+  socket: Socket;
+}
+
 export class RoomManager {
   private rooms = new Map<string, Room>();
+  /** Unforgeable capabilities delivered only to sockets that passed room admission. */
+  private admissions = new Map<string, Admission>();
   private totalSockets = 0;
 
   has(roomId: string): boolean {
@@ -57,7 +65,7 @@ export class RoomManager {
 
   /** Returns false (without registering the socket) if the room is full for a new identity,
    *  or the room / process is at its socket cap. */
-  join(roomId: string, socket: Socket, identity: string, name: string): boolean {
+  join(roomId: string, socket: Socket, identity: string, name: string, ticket?: string): boolean {
     const room = this.ensureRoom(roomId);
     const isExisting = hasPlayer(room.state, identity);
     if (!isExisting && room.state.players.length >= MAX_PLAYERS) {
@@ -70,11 +78,19 @@ export class RoomManager {
     }
     room.sockets.set(socket, identity);
     this.totalSockets++;
+    if (ticket) this.admissions.set(ticket, { roomId, identity, socket });
     room.disconnectedAt.delete(identity); // back online within grace -> keep existing slot/state
     room.state = addPlayer(room.state, identity, name);
     this.sendTo(socket, { type: 'state', state: room.state });
     this.broadcast(roomId);
     return true;
+  }
+
+  /** A media token may only be minted for the exact room + identity of a live admitted socket. */
+  canMintToken(roomId: string, identity: string, ticket: string): boolean {
+    const admission = this.admissions.get(ticket);
+    if (!admission || admission.roomId !== roomId || admission.identity !== identity) return false;
+    return this.rooms.get(roomId)?.sockets.get(admission.socket) === identity;
   }
 
   /**
@@ -117,7 +133,12 @@ export class RoomManager {
     const room = this.rooms.get(roomId);
     if (!room) return;
     const identity = room.sockets.get(socket);
-    if (room.sockets.delete(socket)) this.totalSockets--;
+    if (room.sockets.delete(socket)) {
+      this.totalSockets--;
+      for (const [ticket, admission] of this.admissions) {
+        if (admission.socket === socket) this.admissions.delete(ticket);
+      }
+    }
     // Retain the player slot (lore/ink) for the grace window so a reconnect keeps state.
     if (identity && !this.isStillConnected(room, identity)) {
       room.disconnectedAt.set(identity, Date.now());

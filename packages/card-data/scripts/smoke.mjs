@@ -2,13 +2,23 @@
 // Phase 0 smoke test: load the generated catalog + manifest (+ hash index if built) and print
 // counts / sanity checks. Dep-free. Exits non-zero if a core invariant fails.
 
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const GEN = join(__dirname, '..', 'src', 'generated');
 const HASH = join(__dirname, '..', '..', 'phash', 'src', 'generated', 'index.json');
+const ORB_INDEX = join(__dirname, '..', '..', 'phash', 'src', 'generated', 'orb-index.json');
+const ORB_DESCRIPTORS = join(
+  __dirname,
+  '..',
+  '..',
+  'phash',
+  'src',
+  'generated',
+  'orb-descriptors.bin',
+);
 
 const read = (p) => JSON.parse(readFileSync(p, 'utf8'));
 let failures = 0;
@@ -57,10 +67,30 @@ check(imagelessLocal.length === 0, 'the 5 image-less sets have no local images')
 if (existsSync(HASH)) {
   const idx = read(HASH);
   console.log(`\nHash index: ${idx.count} hashes (${idx.hashBits}-bit)`);
-  check(idx.count > 2000, `hash index has > 2000 entries (${idx.count})`);
+  check(idx.count === cards.length, `hash index covers every catalog card (${idx.count})`);
+  check(
+    new Set(idx.entries.map((entry) => entry.cardId)).size === cards.length,
+    'hash index card ids are unique',
+  );
   check(idx.entries.every((e) => /^[0-9a-f]{16}$/.test(e.hash)), 'all hashes are 16-char hex');
 } else {
-  console.log('\nHash index: not built yet (run `pnpm build:hash-index`).');
+  console.log('\nHash index: not built yet (run `npm run build:hash-index`).');
+  failures++;
+}
+
+if (existsSync(ORB_INDEX) && existsSync(ORB_DESCRIPTORS)) {
+  const idx = read(ORB_INDEX);
+  const descriptorBytes = statSync(ORB_DESCRIPTORS).size;
+  console.log(`\nORB index: ${idx.count} cards · ${idx.totalRows} descriptors`);
+  check(idx.count === cards.length, `ORB index covers every catalog card (${idx.count})`);
+  check(Object.keys(idx.cards).length === cards.length, 'ORB index card ids are unique');
+  check(
+    descriptorBytes === idx.totalRows * idx.descriptorBytes,
+    `ORB descriptor file has the expected size (${descriptorBytes} bytes)`,
+  );
+} else {
+  console.log('\nORB index: not built yet (run `npm run build:orb-index`).');
+  failures++;
 }
 
 console.log(`\n${failures === 0 ? 'PASS' : `FAIL (${failures})`}`);

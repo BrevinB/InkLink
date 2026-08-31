@@ -18,12 +18,15 @@ export interface RoomConnection {
 export function useRoomState(conn: RoomConnection | null): {
   roomState: RoomState | null;
   connected: boolean;
+  /** Capability issued only after this socket has passed server-side room admission. */
+  admissionTicket: string | null;
   /** Set when the server rejected us for good (room full, bad params) — no reconnect is coming. */
   fatalError: string | null;
   send: (msg: ClientMessage) => void;
 } {
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [connected, setConnected] = useState(false);
+  const [admissionTicket, setAdmissionTicket] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const lastErrorRef = useRef<string | null>(null);
@@ -39,6 +42,7 @@ export function useRoomState(conn: RoomConnection | null): {
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
     setFatalError(null);
+    setAdmissionTicket(null);
     lastErrorRef.current = null;
 
     const open = () => {
@@ -53,6 +57,8 @@ export function useRoomState(conn: RoomConnection | null): {
       ws.onopen = () => {
         attempt = 0;
         setConnected(true);
+        // A reconnect receives a fresh capability; never reuse one tied to the previous socket.
+        setAdmissionTicket(null);
       };
       ws.onmessage = (ev) => {
         let parsed: unknown;
@@ -64,11 +70,13 @@ export function useRoomState(conn: RoomConnection | null): {
         const result = ServerMessageSchema.safeParse(parsed);
         if (!result.success) return;
         const msg: ServerMessage = result.data;
-        if (msg.type === 'state') setRoomState(msg.state);
+        if (msg.type === 'admitted') setAdmissionTicket(msg.ticket);
+        else if (msg.type === 'state') setRoomState(msg.state);
         else if (msg.type === 'error') lastErrorRef.current = msg.message;
       };
       ws.onclose = (ev) => {
         setConnected(false);
+        setAdmissionTicket(null);
         if (closedByUs) return;
         // 1008 = policy violation: the server rejected us on purpose (room full, bad params).
         // Reconnecting would loop forever against the same rejection — surface it instead.
@@ -93,5 +101,5 @@ export function useRoomState(conn: RoomConnection | null): {
     };
   }, [conn?.roomId, conn?.identity, conn?.name]);
 
-  return { roomState, connected, fatalError, send };
+  return { roomState, connected, admissionTicket, fatalError, send };
 }

@@ -7,7 +7,7 @@
 // MUST mirror the runtime: descriptors are computed on a FLAT_W x FLAT_H grayscale image, exactly
 // what cv-worker.js's localizeAndFlatten produces, so query and train descriptors are comparable.
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -22,6 +22,8 @@ const REPO = join(__dirname, '..');
 const LEGACY_ROOT =
   process.env.LEGACY_ROOT || '/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper';
 const IMG_ROOT = join(LEGACY_ROOT, 'Resources', 'CardImages');
+const INCLUDE_REMOTE = process.env.INCLUDE_REMOTE_IMAGES === '1';
+const REMOTE_CACHE_DIR = process.env.REMOTE_CACHE_DIR || '/tmp/inklink-card-index-cache';
 
 // Must match apps/web/src/identify/cardGeometry.ts. Most cards are portrait; Location cards are
 // landscape and get descriptors from a landscape flatten (orientation tagged per card in the index).
@@ -37,7 +39,10 @@ const KEYPOINTS = 150;
 const manifest = JSON.parse(
   readFileSync(join(REPO, 'packages/card-data/src/generated/manifest.json'), 'utf8'),
 ) as {
-  images: Record<string, { hasLocal: boolean; localDir?: string; localFile?: string }>;
+  images: Record<
+    string,
+    { hasLocal: boolean; localDir?: string; localFile?: string; remote?: string | null }
+  >;
 };
 const catalog = JSON.parse(
   readFileSync(join(REPO, 'packages/card-data/src/generated/catalog.json'), 'utf8'),
@@ -49,6 +54,26 @@ function ready(): Promise<void> {
     if (cv.Mat) return res();
     cv.onRuntimeInitialized = () => res();
   });
+}
+
+async function imagePath(
+  cardId: string,
+  image: (typeof manifest.images)[string],
+): Promise<string | null> {
+  if (image.hasLocal && image.localDir && image.localFile) {
+    const local = join(IMG_ROOT, image.localDir, image.localFile);
+    if (existsSync(local)) return local;
+  }
+  if (!INCLUDE_REMOTE || !image.remote) return null;
+
+  mkdirSync(REMOTE_CACHE_DIR, { recursive: true });
+  const safeId = cardId.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180);
+  const cached = join(REMOTE_CACHE_DIR, `${safeId}.img`);
+  if (existsSync(cached)) return cached;
+  const response = await fetch(image.remote);
+  if (!response.ok) throw new Error(`image download returned ${response.status}`);
+  writeFileSync(cached, Buffer.from(await response.arrayBuffer()));
+  return cached;
 }
 
 async function main() {
@@ -68,16 +93,16 @@ async function main() {
     const cardId = ids[i]!;
     const m = manifest.images[cardId]!;
     if (i % 200 === 0) process.stdout.write(`  ${i}/${ids.length} (${hashed} hashed)\r`);
-    if (!m.hasLocal || !m.localDir || !m.localFile) {
-      skipped++;
-      continue;
-    }
-    const path = join(IMG_ROOT, m.localDir, m.localFile);
     const land = isLocation.get(cardId) === true;
     const w = land ? LAND_W : FLAT_W;
     const h = land ? LAND_H : FLAT_H;
     let mat: any, des: any, kp: any, mask: any;
     try {
+      const path = await imagePath(cardId, m);
+      if (!path) {
+        skipped++;
+        continue;
+      }
       const { data } = await sharp(path)
         .resize(w, h, { fit: 'fill' })
         .grayscale()
