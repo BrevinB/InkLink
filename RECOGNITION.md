@@ -99,8 +99,8 @@ Measured by `tools/identify-bench.mjs` on 257 hand-labelled cards (40 distinct) 
 
 | | top-1 | top-3 | median time |
 |---|---|---|---|
-| Before | 80.5% | 84.8% | ~6.9s (52-card sample) |
-| After | 98.4% | 98.8% | 1.1s |
+| Before (clicking card centres) | 80.5% | 84.8% | ~6.9s (52-card sample) |
+| After (clicking anywhere on the card) | 98.8% | 99.2% | 1.1s |
 
 What made the difference:
 1. **Position check** (`countAligned`): matches only count if they sit in the same place on the card.
@@ -108,8 +108,8 @@ What made the difference:
 2. **Softened index art**: scans are reduced to about camera resolution before extracting features.
 3. **Location cards**: their scans are stored portrait; the index used to squash them to landscape,
    so none could match.
-4. **Second attempts**: if the first crop isn't a clear match, try the full frame, the ML localizer,
-   then a plain crop.
+4. **Second attempts**: if the first crop isn't a clear match, run the localizers again at several
+   zooms, then try a plain crop. If the remote feed has sharpened since the click, look again.
 5. **Wasm SIMD matcher** (`tools/wasm/orb-match.wat`): same matches as OpenCV, far faster.
 
 Caveats: the photos come from one camera and table, thresholds were tuned on this same set, and most

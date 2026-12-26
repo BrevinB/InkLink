@@ -1,5 +1,6 @@
 // Accuracy + speed benchmark: run the PRODUCTION click-to-identify pipeline on real table photos,
-// clicking the centre of every hand-labelled card. Labels are in tools/bench/real-cards.json; the
+// clicking every hand-labelled card (quad = its corners) at a repeatable random spot, since people
+// don't aim for the middle; CLICK=center clicks the centre instead. Labels are in tools/bench/real-cards.json; the
 // photos themselves are private and gitignored (tools/ml/realdata). Same-name reprints share art,
 // so scoring is by card name.
 //   npm run dev   (another terminal), then:   node tools/identify-bench.mjs
@@ -16,6 +17,17 @@ let cases = JSON.parse(readFileSync('tools/bench/real-cards.json', 'utf8'));
 if (!existsSync(FRAMES)) {
   console.error(`No photos at ${FRAMES} — they are not in git.`);
   process.exit(2);
+}
+// Seeded, so runs are comparable. u, v = position across the card, kept 15% in from its edges.
+let seed = Number(process.env.SEED || 7);
+const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+for (const c of cases) {
+  const [u, v] = [0.15 + 0.7 * rand(), 0.15 + 0.7 * rand()];
+  const [w, h] = process.env.CLICK === 'center' ? [0.5, 0.5] : [u, v];
+  const [a, b, d, e] = c.quad;
+  const at = (i) => (a[i] * (1 - w) + b[i] * w) * (1 - h) + (e[i] * (1 - w) + d[i] * w) * h;
+  c.x = Math.round(at(0));
+  c.y = Math.round(at(1));
 }
 const limit = Number(process.env.LIMIT || cases.length);
 if (limit < cases.length) {

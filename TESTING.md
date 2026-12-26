@@ -62,7 +62,7 @@ node tools/identify-e2e.mjs        # needs the legacy image dir (LEGACY_ROOT) fo
 **Real-photo accuracy (needs the private photos in `tools/ml/realdata`):** clicks 257 hand-labelled
 cards in real table photos through the production pipeline and reports accuracy and speed.
 ```bash
-MIN_TOP3=0.95 node tools/identify-bench.mjs   # last run: 98.4% top-1, ~1.1s median
+MIN_TOP3=0.95 node tools/identify-bench.mjs   # last run: 98.8% top-1, ~1.1s median
 ```
 
 ---

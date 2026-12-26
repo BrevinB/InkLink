@@ -5,7 +5,7 @@
 import type { IdentifyResult } from '@inklink/shared';
 import type { CatalogIndex } from './catalogIndex.js';
 import { fuse, orbIsClear } from './fuse.js';
-import { grabAroundClick, grabFrame, grabRegion, type GrabbedFrame } from './grabFrame.js';
+import { cropAround, grabAroundClick, grabFrame, grabRegion, type GrabbedFrame } from './grabFrame.js';
 import { CARD_ASPECT, FLAT_H, FLAT_W, localizeAndFlatten, matcherReadyWithin, orbRerank, type Flattened, type OrbResult } from './opencv.js';
 import { LAND_H, LAND_W } from './cardGeometry.js';
 
@@ -106,6 +106,8 @@ async function sampleFrames(
 export interface IdentifyOptions {
   frames?: number;
   gapMs?: number;
+  /** Internal: this is already the second look at a feed that sharpened. */
+  finalTry?: boolean;
 }
 
 interface MatchOpts {
@@ -116,6 +118,9 @@ interface MatchOpts {
 }
 
 const FIRST_LOAD_MS = 60_000; // ~26MB on first use, browser-cached after
+const CLEAR = 0.6; // confidence ORB gives a match that stands on its own
+const SHARPEN_WAIT_MS = 1_500;
+const SHARP_ENOUGH_W = 1_280;
 const SLOW_SCAN_MS = 2_500;
 const FAST_ACCEPT = 0.85; // confidence at/above which we skip waiting on OCR
 
@@ -176,14 +181,33 @@ export async function identifyAt(
   console.log(`[identify] best frame topDist: ${best.topDist}`);
   // Strict thresholds: an auto-localized click may have cropped badly, so a loose ORB win should
   // surface as low-confidence "did you mean" via the fuse tally, not as an accepted match.
-  // Full frame before the ML pass: a card larger than the ROI leaves only its art box to find there.
+  // The localizers do best when the card fills a good part of the picture, and we don't know how big
+  // it is or where on it the click landed, so look again at a few zooms (the ML pass unless noted).
   const { roi, full } = best;
+  const zoom = (w: number, h: number) => async () => {
+    const crop = full && cropAround(full, w, h);
+    return crop && localizeAndFlatten(crop, 0.97, true);
+  };
   const retries = [
-    async () => full && localizeAndFlatten(full),
-    async () => roi && localizeAndFlatten(roi, 0.97, true),
+    zoom(0.25, 0.36),
+    zoom(0.5, 0.75),
+    async () => full && localizeAndFlatten(full), // edges, whole frame
+    zoom(CLICK_ROI_W, CLICK_ROI_H),
+    zoom(0.6, 0.9),
     async () => roi && regionCrop(roi),
   ];
-  return matchFlattened(best.flat, best.gray, index, { retries });
+  const result = await matchFlattened(best.flat, best.gray, index, { retries });
+  if (opts.finalTry || (result && result.confidence >= CLEAR)) return result;
+  // Clicking a remote feed asks for its full-resolution layer, which takes a moment to arrive. If
+  // the picture has sharpened since we sampled it, look again.
+  const sampledWidth = full?.canvas.width ?? 0;
+  for (let waited = 0; waited < SHARPEN_WAIT_MS && video.videoWidth <= sampledWidth; waited += 100) {
+    if (sampledWidth >= SHARP_ENOUGH_W) return result;
+    await sleep(100);
+  }
+  if (video.videoWidth <= sampledWidth) return result;
+  const again = await identifyAt(video, clientX, clientY, index, { ...opts, finalTry: true });
+  return (again?.confidence ?? 0) > (result?.confidence ?? 0) ? again : result;
 }
 
 /** Stretch an entire canvas (a tight drag-selected region) into both orientation frames. */

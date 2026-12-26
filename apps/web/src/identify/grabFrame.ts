@@ -83,6 +83,22 @@ export function grabAroundClick(
   return { canvas, x: (p.x - sx) * (canvas.width / w), y: (p.y - sy) * (canvas.height / h) };
 }
 
+/** Like grabAroundClick, but from an already grabbed frame, so every zoom sees the same instant. */
+export function cropAround(frame: GrabbedFrame, fracW: number, fracH: number): GrabbedFrame | null {
+  const { width, height } = frame.canvas;
+  const w = Math.round(width * fracW);
+  const h = Math.round(height * fracH);
+  const sx = Math.round(clamp(frame.x - w / 2, 0, width - w));
+  const sy = Math.round(clamp(frame.y - h / 2, 0, height - h));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(frame.canvas, sx, sy, w, h, 0, 0, w, h);
+  return { canvas, x: frame.x - sx, y: frame.y - sy };
+}
+
 /**
  * Crop a client-space rectangle (a drag selection over the video) to its own canvas in video
  * pixels — the drag-to-select identify path. Returns the crop centered for downstream localization.
