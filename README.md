@@ -37,7 +37,7 @@ npm test                    # vitest
 
 Set `INCLUDE_REMOTE_IMAGES=1` for either recognition-index command to download and cache public
 remote images for sets missing from the legacy local image library. The committed indexes were
-built this way and cover all 2,908 catalog cards.
+built this way and cover all 3,561 catalog cards.
 
 ### Running the rooms (Phase 1)
 
@@ -67,7 +67,7 @@ self-contained — it does not need the legacy assets at runtime (images come fr
 apps/web        React+TS+Vite client            (Phase 1)
 apps/server     Fastify + ws + LiveKit tokens    (Phase 1)
 packages/shared zod schemas (RoomState, IdentifyResult, messages)
-packages/card-data  normalized 2,908-card catalog + image manifest + helpers
+packages/card-data  normalized 3,561-card catalog + image manifest + helpers
 packages/phash  DCT-64 perceptual hash + Hamming nearest-neighbor index
 tools           build-hash-index.ts
 docs            DECISIONS.md, DATA-NOTES.md

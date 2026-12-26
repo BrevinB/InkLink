@@ -65,7 +65,7 @@ function getWorker(): Worker {
     const ortBase = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/';
     const q =
       `/cv-worker.js?cv=${encodeURIComponent(cvUrl)}&w=${FLAT_W}&h=${FLAT_H}&lw=${LAND_W}&lh=${LAND_H}` +
-      `&orbBin=${encodeURIComponent(orbBinUrl)}&orbIdx=${encodeURIComponent(orbIdxUrl)}` +
+      `&orbBin=${encodeURIComponent(orbBinUrl)}&orbIdx=${encodeURIComponent(orbIdxUrl)}&orbWasm=${encodeURIComponent('/orb-match.wasm')}` +
       `&mlModel=${encodeURIComponent('/card-segmenter.onnx')}&ortBase=${encodeURIComponent(ortBase)}`;
     worker = new Worker(q);
     worker.onmessage = (e: MessageEvent) => {
@@ -78,7 +78,7 @@ function getWorker(): Worker {
       }
       if (msg.type === 'orb-ready') {
         orbReady = true;
-        console.log('[cv] ORB descriptors loaded');
+        console.log(`[cv] ORB descriptors loaded (${msg.message ?? 'opencv'} matcher)`);
         return;
       }
       if (msg.type === 'init-error') {
@@ -140,6 +140,8 @@ function imageDataToCanvas(buf: ArrayBuffer, width: number, height: number): HTM
 export async function localizeAndFlatten(
   frame: GrabbedFrame,
   maxAreaFrac?: number,
+  /** Use only the ML localizer — a second opinion when the edge-detected quad matched nothing. */
+  skipEdges = false,
 ): Promise<Flattened | null> {
   if (cvDisabled()) return null;
   const w = getWorker();
@@ -169,7 +171,7 @@ export async function localizeAndFlatten(
       }
     });
     w.postMessage(
-      { id, width: img.width, height: img.height, buf: img.data.buffer, x: frame.x, y: frame.y, maxAreaFrac },
+      { id, width: img.width, height: img.height, buf: img.data.buffer, x: frame.x, y: frame.y, maxAreaFrac, skipEdges },
       [img.data.buffer],
     );
   });

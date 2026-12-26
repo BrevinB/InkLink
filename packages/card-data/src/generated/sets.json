@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-06-09T05:21:52.174Z",
-  "count": 19,
+  "generatedAt": "2026-12-26T13:25:02.447Z",
+  "count": 28,
   "sets": [
     {
       "id": "the_first_chapter",
@@ -43,7 +43,7 @@
       "releaseOrder": 4,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 226,
+      "cardCount": 227,
       "printedTotal": 204
     },
     {
@@ -87,7 +87,7 @@
       "releaseOrder": 8,
       "promo": true,
       "hasLocalImages": true,
-      "cardCount": 38,
+      "cardCount": 39,
       "printedTotal": 34
     },
     {
@@ -98,7 +98,7 @@
       "releaseOrder": 9,
       "promo": true,
       "hasLocalImages": true,
-      "cardCount": 9,
+      "cardCount": 16,
       "printedTotal": 6
     },
     {
@@ -119,7 +119,7 @@
       "setNumber": null,
       "releaseOrder": 11,
       "promo": true,
-      "hasLocalImages": false,
+      "hasLocalImages": true,
       "cardCount": 3,
       "printedTotal": 3
     },
@@ -142,7 +142,7 @@
       "releaseOrder": 13,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 222,
+      "cardCount": 224,
       "printedTotal": 204
     },
     {
@@ -152,8 +152,8 @@
       "setNumber": null,
       "releaseOrder": 14,
       "promo": true,
-      "hasLocalImages": false,
-      "cardCount": 48,
+      "hasLocalImages": true,
+      "cardCount": 56,
       "printedTotal": 48
     },
     {
@@ -164,7 +164,7 @@
       "releaseOrder": 15,
       "promo": false,
       "hasLocalImages": true,
-      "cardCount": 227,
+      "cardCount": 229,
       "printedTotal": 204
     },
     {
@@ -185,7 +185,7 @@
       "setNumber": null,
       "releaseOrder": 17,
       "promo": true,
-      "hasLocalImages": false,
+      "hasLocalImages": true,
       "cardCount": 14,
       "printedTotal": 14
     },
@@ -196,8 +196,8 @@
       "setNumber": 11,
       "releaseOrder": 18,
       "promo": false,
-      "hasLocalImages": false,
-      "cardCount": 242,
+      "hasLocalImages": true,
+      "cardCount": 243,
       "printedTotal": 184
     },
     {
@@ -207,9 +207,108 @@
       "setNumber": 12,
       "releaseOrder": 19,
       "promo": false,
-      "hasLocalImages": false,
+      "hasLocalImages": true,
+      "cardCount": 243,
+      "printedTotal": 204
+    },
+    {
+      "id": "illumineers_quest_deep_trouble",
+      "name": "Illumineer's Quest: Deep Trouble",
+      "code": "Q1",
+      "setNumber": null,
+      "releaseOrder": 20,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 31,
+      "printedTotal": 31
+    },
+    {
+      "id": "illumineers_quest_palace_heist",
+      "name": "Illumineer's Quest: Palace Heist",
+      "code": "Q2",
+      "setNumber": null,
+      "releaseOrder": 21,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 35,
+      "printedTotal": 35
+    },
+    {
+      "id": "attack_of_the_vine",
+      "name": "Attack of the Vine!",
+      "code": "AOV",
+      "setNumber": 13,
+      "releaseOrder": 22,
+      "promo": false,
+      "hasLocalImages": true,
+      "cardCount": 247,
+      "printedTotal": 204
+    },
+    {
+      "id": "curators_collection_heroines_edition",
+      "name": "Curator's Collection: Heroines Edition",
+      "code": "CC1",
+      "setNumber": null,
+      "releaseOrder": 23,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 6,
+      "printedTotal": 6
+    },
+    {
+      "id": "promo_set_4",
+      "name": "Promo Set 4",
+      "code": "P4",
+      "setNumber": null,
+      "releaseOrder": 24,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 10,
+      "printedTotal": 10
+    },
+    {
+      "id": "promo_set_pd1",
+      "name": "Promo Set PD1",
+      "code": "PD1",
+      "setNumber": null,
+      "releaseOrder": 25,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 15,
+      "printedTotal": 15
+    },
+    {
+      "id": "illumineers_quest_the_great_hunny_rescue",
+      "name": "Illumineer's Quest: The Great Hunny Rescue",
+      "code": "Q3",
+      "setNumber": null,
+      "releaseOrder": 26,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 37,
+      "printedTotal": 37
+    },
+    {
+      "id": "hyperia_city",
+      "name": "Hyperia City",
+      "code": "HYC",
+      "setNumber": 14,
+      "releaseOrder": 27,
+      "promo": false,
+      "hasLocalImages": true,
       "cardCount": 242,
       "printedTotal": 204
+    },
+    {
+      "id": "promo_set_rph",
+      "name": "Promo Set RPH",
+      "code": "RPH",
+      "setNumber": null,
+      "releaseOrder": 28,
+      "promo": true,
+      "hasLocalImages": true,
+      "cardCount": 7,
+      "printedTotal": 7
     }
   ]
 }

@@ -34,15 +34,15 @@ Run these first. If they're green, the data pipeline, recognition core, and serv
 
 ```bash
 npm run smoke        # catalog + image manifest + hash index invariants
-npm test             # 46 unit/integration tests
+npm test             # 51 unit/integration tests
 npm run typecheck    # full TypeScript check across all packages
 VITE_SERVER_URL=https://example.invalid npm run build  # production web bundle sanity check
 ```
 
 **Expected:**
-- `npm run smoke` ends with `PASS` and prints `2908 cards · 19 sets`, `2339 local · 569 remote-only`,
-  and full 2,908-card pHash + ORB coverage.
-- `npm test` → `Test Files 4 passed`, `Tests 46 passed`. This includes the important one:
+- `npm run smoke` ends with `PASS` and prints `3561 cards · 28 sets`, `3547 local · 14 remote-only`,
+  and full 3,561-card pHash + ORB coverage.
+- `npm test` → `Test Files 6 passed`, `Tests 51 passed`. This includes the important one:
   *pHash-alone identifies real card images with no OCR* (proves the matching core works end-to-end).
 - `npm run typecheck` prints nothing and exits 0.
 - The configured build ends with `✓ built in …` and lists chunks (the big `opencv-*.js` is
@@ -57,6 +57,12 @@ images into a fake video feed in headless Chromium, clicks them, and checks the 
 the right card (OpenCV worker + localization + pHash + OCR + fusion, end to end):
 ```bash
 node tools/identify-e2e.mjs        # needs the legacy image dir (LEGACY_ROOT) for test images
+```
+
+**Real-photo accuracy (needs the private photos in `tools/ml/realdata`):** clicks 257 hand-labelled
+cards in real table photos through the production pipeline and reports accuracy and speed.
+```bash
+MIN_TOP3=0.95 node tools/identify-bench.mjs   # last run: 98.4% top-1, ~1.1s median
 ```
 
 ---
@@ -126,7 +132,7 @@ feed reminds you: *"click a card — or drag a box if it misses."*
 
 **What to look for when identifying:**
 - The correct card pops up in high-res within ~1–2s (first identify is slower — the ~10MB OpenCV
-  chunk and the ~11MB ORB descriptor blob download once, then cache).
+  chunk and the ~18MB ORB descriptor blob download once, then cache).
 - A **confidence %** and a "matched by image / number / name" note.
 - If it's unsure, a **"Did you mean…"** strip of alternates appears — clicking one swaps the result.
 - The card is added to the **Recent** rail at the bottom; click a thumbnail to re-open it.

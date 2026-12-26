@@ -21,7 +21,8 @@
     "dev:web": "npm -w @inklink/web run dev",
     "typecheck": "tsc -b packages/shared packages/card-data packages/phash && npm -w @inklink/web run typecheck && tsc -p apps/server/tsconfig.json --noEmit",
     "test": "vitest run",
-    "build": "npm -w @inklink/web run build"
+    "build": "npm -w @inklink/web run build",
+    "build:orb-wasm": "node tools/build-orb-wasm.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
@@ -30,6 +31,7 @@
     "sharp": "^0.35.4",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "wabt": "^1.0.39"
   }
 }

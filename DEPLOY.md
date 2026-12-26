@@ -63,6 +63,9 @@ deploy. The included `rewrites` make `/room/:id` work on refresh.
 
 Either way the build command is `npm run build` and the publish dir is `apps/web/dist`.
 
+> **Live:** web at https://ink-link-server-sepia.vercel.app (Vercel deploys every push to `main`),
+> server at https://inklink-server.fly.dev (deployed by hand with `fly deploy`).
+
 ## 4. Wire-up checklist
 - [ ] `CORS_ORIGIN` on the server == the deployed web origin (exact, incl. https).
 - [ ] `VITE_SERVER_URL` on the web == the deployed server origin.
@@ -76,8 +79,8 @@ Either way the build command is `npm run build` and the publish dir is `apps/web
   click; the server only does rooms/state/tokens, so it stays tiny and cheap.
 - Card images are hotlinked from the Lorcast CDN (`remoteImageUrl`); nothing to host.
 - First load of a room pulls the catalog (~0.7 MB gz). The first identify lazily pulls the
-  recognition stack — OpenCV (~3.4 MB gz), ORB descriptors (~11 MB, incompressible), and the ML
-  localizer (~4.3 MB) — roughly 19 MB total, cached by the browser thereafter.
+  recognition stack — OpenCV (~3.4 MB gz), ORB descriptors (~18 MB, incompressible), and the ML
+  localizer (~4.3 MB) — roughly 26 MB total, cached by the browser thereafter.
 - Room state (names/lore/turn) is **in-memory only**: a server redeploy drops in-progress rooms.
   The Fly config keeps one machine warm; do not horizontally scale until state is shared.
 - A LiveKit token is minted only after the state WebSocket admits the participant. The socket-bound

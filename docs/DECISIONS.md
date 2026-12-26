@@ -20,9 +20,9 @@ must carry real weight. ⇒ Build pHash index now (Phase 0); fuse pHash + OCR in
 as the reprint disambiguator. Full rationale in `RECOGNITION.md`. Revisit if Phase 2 fixtures show
 OCR alone clears >90% (then demote pHash to tie-breaker) or pHash alone struggles on reprints.
 
-## D4 — Card-data source of truth: the 19 legacy per-set JSONs  **[Δ plan]**
-Plan said "import metadata.json" (single file). Reality: 19 messy per-set files + a stale master
-to ignore. We merge the 19 into one normalized `catalog.json`. See `docs/DATA-NOTES.md`.
+## D4 — Card-data source of truth: the legacy per-set JSONs  **[Δ plan]**
+Plan said "import metadata.json" (single file). Reality: messy per-set files (28 as of 2026-12) + a stale master
+to ignore. We merge them into one normalized `catalog.json`. See `docs/DATA-NOTES.md`.
 
 ## D5 — Catalog primary key: legacy `id`
 e.g. `The_First_Chapter_1_Ariel___On_Human_Legs`. Already the stable join key; `uniqueId`

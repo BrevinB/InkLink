@@ -91,3 +91,26 @@ contour/quad detect · `VNDetectContoursRequest`+simd→OpenCV.js `findContours`
 ## Graceful failure
 No confident match → "couldn't read that — try again or search manually" + text search over the
 catalog. Foil/Enchanted are the known hard cases — prefer showing alternates over a wrong guess.
+
+## What ships today (2026-12-26)
+
+ORB feature matching over the whole catalog is the primary identifier; pHash and OCR corroborate.
+Measured by `tools/identify-bench.mjs` on 257 hand-labelled cards (40 distinct) in real table photos:
+
+| | top-1 | top-3 | median time |
+|---|---|---|---|
+| Before | 80.5% | 84.8% | ~6.9s (52-card sample) |
+| After | 98.4% | 98.8% | 1.1s |
+
+What made the difference:
+1. **Position check** (`countAligned`): matches only count if they sit in the same place on the card.
+   Raw counts favoured cards with generic texture, which match a little of everything.
+2. **Softened index art**: scans are reduced to about camera resolution before extracting features.
+3. **Location cards**: their scans are stored portrait; the index used to squash them to landscape,
+   so none could match.
+4. **Second attempts**: if the first crop isn't a clear match, try the full frame, the ML localizer,
+   then a plain crop.
+5. **Wasm SIMD matcher** (`tools/wasm/orb-match.wat`): same matches as OpenCV, far faster.
+
+Caveats: the photos come from one camera and table, thresholds were tuned on this same set, and most
+frames also trained the ML localizer (31/31 correct on the frames held out from that training).

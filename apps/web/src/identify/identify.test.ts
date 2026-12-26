@@ -69,12 +69,12 @@ describe('fuse', () => {
     expect(r?.confidence).toBeGreaterThan(0.8);
   });
 
-  it('a parsed collector number beats a weak ORB match (image-less sets)', () => {
-    // Winterspell has no local images → no ORB descriptors → ORB's best is always a wrong card.
+  it('a parsed collector number beats a weak ORB match (card missing from the index)', () => {
+    // A card with no ORB descriptors: ORB's best is always some wrong card, at noise-level counts.
     const win = matchByNumber(index, ['5/184'])!.card;
     const r = fuse(index, {
       ocrLines: ['5/184'],
-      orb: [{ cardId: tfc1.id, good: 12 }],
+      orb: [{ cardId: tfc1.id, good: 9 }],
       forgiving: true,
     });
     expect(r?.cardId).toBe(win.id);
@@ -103,6 +103,20 @@ describe('fuse', () => {
     expect(r?.cardId).toBe(tfc1.id);
     expect(r?.confidence).toBeLessThanOrEqual(0.7);
     expect(r?.alternates[0]?.cardId).toBe(win.id);
+  });
+
+  it('reprints with the same art do not lower confidence, and the number picks the printing', () => {
+    const byName = new Map<string, typeof cards>();
+    for (const c of cards) if (c.cardNumber && c.variant === 'Normal') byName.set(c.name, [...(byName.get(c.name) ?? []), c]);
+    const inMain = (c: (typeof cards)[number]) => index.setById.get(c.setId)?.setNumber != null;
+    const [a, b] = [...byName.values()].map((v) => v.filter(inMain)).find((v) => v.length > 1)!;
+    const other = cards.find((c) => c.name !== a!.name)!;
+    const orb = [{ cardId: a!.id, good: 30 }, { cardId: b!.id, good: 28 }, { cardId: other.id, good: 6 }];
+    const plain = fuse(index, { ocrLines: [], orb });
+    expect(plain?.cardId).toBe(a!.id);
+    expect(plain?.confidence).toBeGreaterThan(0.85);
+    const line = `${b!.cardNumber}/204 · EN · ${index.setById.get(b!.setId)!.setNumber}`;
+    expect(fuse(index, { ocrLines: [line], orb })?.cardId).toBe(b!.id);
   });
 
   it('sub-threshold ORB noise alone abstains to manual search', () => {

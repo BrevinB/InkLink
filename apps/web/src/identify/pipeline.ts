@@ -4,9 +4,9 @@
 // motion flicker without paying for OCR on every frame.
 import type { IdentifyResult } from '@inklink/shared';
 import type { CatalogIndex } from './catalogIndex.js';
-import { fuse } from './fuse.js';
+import { fuse, orbIsClear } from './fuse.js';
 import { grabAroundClick, grabFrame, grabRegion, type GrabbedFrame } from './grabFrame.js';
-import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten, orbRerank, type Flattened } from './opencv.js';
+import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten, orbRerank, type Flattened, type OrbResult } from './opencv.js';
 import { LAND_H, LAND_W } from './cardGeometry.js';
 
 import { ocrLines } from './ocr.js';
@@ -54,6 +54,8 @@ interface FrameCandidate {
   flat: Flattened;
   gray: Uint8Array;
   topDist: number;
+  roi: GrabbedFrame | null;
+  full: GrabbedFrame | null;
 }
 
 // A click is treated as a small auto-box centred on the click point — proportional to the frame so
@@ -94,7 +96,7 @@ async function sampleFrames(
       const gray = toGray32(base.portrait);
       const nn = queryPHash(gray, 1);
       console.log(`[identify] frame ${i}: pHash topDist=${nn[0]?.distance ?? 64}`);
-      out.push({ flat: base, gray, topDist: nn[0]?.distance ?? 64 });
+      out.push({ flat: base, gray, topDist: nn[0]?.distance ?? 64, roi, full });
     }
     if (i < count - 1) await sleep(gapMs);
   }
@@ -109,8 +111,11 @@ export interface IdentifyOptions {
 interface MatchOpts {
   /** Surface the top match + alternates even on loose separation (deliberate selection). */
   forgiving?: boolean;
+  /** Other ways to crop the card, tried in order only while ORB hasn't settled on an answer. */
+  retries?: Array<() => Promise<Flattened | null>>;
 }
 
+const SLOW_SCAN_MS = 2_500;
 const FAST_ACCEPT = 0.85; // confidence at/above which we skip waiting on OCR
 
 /** Shared tail. Accuracy first: a whole-catalog ORB scan (no pHash shortlist that might drop the
@@ -131,7 +136,16 @@ async function matchFlattened(
   })();
 
   const t = performance.now();
-  const orb = await orbRerank(flat, []).catch(() => null);
+  let orb = await orbRerank(flat, []).catch(() => null);
+  // Without wasm SIMD one scan takes seconds, so a retry would cost more than a second click.
+  const retries = performance.now() - t < SLOW_SCAN_MS ? (opts.retries ?? []) : [];
+  for (const retry of retries) {
+    if (!orb || orbIsClear(index, orb)) break;
+    const again: OrbResult[] | null = await retry()
+      .then((f) => (f ? orbRerank(f, []) : null))
+      .catch(() => null);
+    if (again && (again[0]?.good ?? 0) > (orb[0]?.good ?? 0)) orb = again;
+  }
   console.log(`[identify] whole-catalog ORB took ${Math.round(performance.now() - t)}ms`);
   console.log('[identify] ORB top:', orb?.slice(0, 4).map((o) => `${o.cardId}:${o.good}`).join('  ') ?? 'unavailable');
   const quick = fuse(index, { ocrLines: [], gray, orb, forgiving: opts.forgiving });
@@ -162,7 +176,14 @@ export async function identifyAt(
   console.log(`[identify] best frame topDist: ${best.topDist}`);
   // Strict thresholds: an auto-localized click may have cropped badly, so a loose ORB win should
   // surface as low-confidence "did you mean" via the fuse tally, not as an accepted match.
-  return matchFlattened(best.flat, best.gray, index);
+  // Full frame before the ML pass: a card larger than the ROI leaves only its art box to find there.
+  const { roi, full } = best;
+  const retries = [
+    async () => full && localizeAndFlatten(full),
+    async () => roi && localizeAndFlatten(roi, 0.97, true),
+    async () => roi && regionCrop(roi),
+  ];
+  return matchFlattened(best.flat, best.gray, index, { retries });
 }
 
 /** Stretch an entire canvas (a tight drag-selected region) into both orientation frames. */

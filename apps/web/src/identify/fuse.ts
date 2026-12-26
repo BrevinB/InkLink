@@ -23,17 +23,32 @@ export interface IdentifyInputs {
 
 type Source = 'number' | 'orb' | 'phash' | 'name';
 
-// ORB good-match thresholds, calibrated on real camera frames: the right card lands far above
-// the noise floor of wrong cards. Below MIN, or without clear separation, ORB abstains.
-const ORB_MIN_GOOD = 14;
-const ORB_SEP_RATIO = 1.6;
+// ORB thresholds, calibrated with tools/identify-bench.mjs on 257 real table cards. Counts are
+// geometrically verified matches (see cv-worker.js countAligned): a wrong card tops out around 8,
+// the right one is usually 12-40. Below MIN, or without clear separation, ORB abstains.
+const ORB_MIN_GOOD = 11;
+const ORB_SEP_RATIO = 1.35;
 
-/** Map an ORB result to a 0..1 confidence from match magnitude + separation over the runner-up. */
-function orbConfidence(top: OrbResult, second: OrbResult | undefined): number {
-  const sep = top.good / Math.max(1, second?.good ?? 0);
-  const mag = Math.min(0.42, (top.good - ORB_MIN_GOOD) * 0.012); // 14->0, ~50->0.42
-  const sepBonus = sep >= 3 ? 0.18 : sep >= 2 ? 0.12 : 0.05;
-  return Math.min(0.97, 0.5 + mag + sepBonus);
+/** Best match count among cards with a DIFFERENT name from the winner. Reprints share their art and
+ *  so nearly tie with it; that's no reason to doubt which card this is. */
+function rivalGood(index: CatalogIndex, orb: OrbResult[]): number {
+  const name = orb[0] && index.byId.get(orb[0].cardId)?.name.toLowerCase();
+  const rival = orb.find((o) => index.byId.get(o.cardId)?.name.toLowerCase() !== name);
+  return rival?.good ?? 0;
+}
+
+/** True when ORB alone settles which card this is. */
+export function orbIsClear(index: CatalogIndex, orb: OrbResult[] | null | undefined): boolean {
+  const top = orb?.[0];
+  return !!orb && !!top && top.good >= ORB_MIN_GOOD && top.good >= ORB_SEP_RATIO * rivalGood(index, orb);
+}
+
+/** Map an ORB result to a 0..1 confidence from match magnitude + separation over the best rival. */
+function orbConfidence(good: number, rival: number): number {
+  const sep = good / Math.max(1, rival);
+  const mag = Math.max(0, Math.min(0.24, (good - ORB_MIN_GOOD) * 0.02)); // 11->0, 23->0.24
+  const sepBonus = sep >= 2.5 ? 0.18 : sep >= 1.8 ? 0.12 : 0.03;
+  return Math.min(0.97, 0.6 + mag + sepBonus);
 }
 
 interface Tally {
@@ -68,26 +83,32 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
   // forgiving (drag-select) mode the bar drops: the user already isolated the card, so we surface
   // the top match + alternates to confirm rather than abstaining.
   const orb = (inputs.orb ?? []).filter((o) => o.good > 0);
-  const otop = orb[0];
-  const osecond = orb[1];
-  const minGood = inputs.forgiving ? 10 : ORB_MIN_GOOD;
+  let otop = orb[0];
+  const rival = rivalGood(index, orb);
+  const minGood = inputs.forgiving ? 8 : ORB_MIN_GOOD;
   const sepRatio = inputs.forgiving ? 1.12 : ORB_SEP_RATIO;
-  if (otop && otop.good >= minGood && otop.good >= sepRatio * (osecond?.good ?? 0)) {
+  if (otop && otop.good >= minGood && otop.good >= sepRatio * rival) {
+    // Art can't tell reprints apart but the collector number can, so let it pick the printing.
+    const printing = orb.find((o) => o.cardId === number?.card.id);
+    if (printing && printing.good >= otop.good * 0.5 && number?.card.name === index.byId.get(otop.cardId)?.name) {
+      otop = printing;
+    }
+    const winner = otop;
     // A cleanly parsed collector number naming a DIFFERENT card outranks a weak ORB win: cards
-    // from sets with no local images have no descriptors at all, so for them ORB's best match is
+    // missing from the ORB index have no descriptors at all, so for them ORB's best match is
     // guaranteed to be some other card. Only a strong (strict-threshold) ORB result may stand
     // against the number — and then the number's card leads the alternates at reduced confidence.
     const numberDisagrees = !!number && number.card.id !== otop.cardId;
-    const orbStrong =
-      otop.good >= ORB_MIN_GOOD && otop.good >= ORB_SEP_RATIO * (osecond?.good ?? 0);
+    const orbStrong = orbIsClear(index, orb);
     if (!numberDisagrees || orbStrong) {
-      let confidence = orbConfidence(otop, osecond);
+      let confidence = orbConfidence(otop.good, rival);
       // Corroboration from the readable collector number or OCR'd name lifts confidence to near-certain.
       if (number?.card.id === otop.cardId) confidence = Math.max(confidence, 0.98);
       else if (name?.card.id === otop.cardId) confidence = Math.min(0.99, confidence + 0.15);
       const alternates = orb
-        .slice(1, 4)
-        .map((o) => ({ cardId: o.cardId, confidence: Math.min(0.9, o.good / Math.max(otop.good, 1)) }));
+        .filter((o) => o.cardId !== winner.cardId)
+        .slice(0, 3)
+        .map((o) => ({ cardId: o.cardId, confidence: Math.min(0.9, o.good / Math.max(winner.good, 1)) }));
       if (numberDisagrees) {
         confidence = Math.min(confidence, 0.7);
         alternates.unshift({ cardId: number.card.id, confidence: number.confidence });
@@ -113,9 +134,9 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
 
   // ORB candidates that failed the clear-winner guard still carry real signal — near-ties (e.g.
   // same-art reprints across sets) surface here as a modest match with "did you mean" alternates
-  // instead of being discarded outright. Weight scales with match count; noise (good ≲ 12) stays
+  // instead of being discarded outright. Weight scales with match count; noise (good ≲ 6) stays
   // under the 0.2 floor unless another signal corroborates it.
-  orb.slice(0, 4).forEach((o, i) => add(o.cardId, 0.5 * Math.min(1, o.good / 28) * (i === 0 ? 1 : 0.8), 'orb'));
+  orb.slice(0, 4).forEach((o, i) => add(o.cardId, 0.5 * Math.min(1, o.good / 16) * (i === 0 ? 1 : 0.8), 'orb'));
 
   if (inputs.gray) {
     const neighbors = queryPHash(inputs.gray, 6);
@@ -123,7 +144,10 @@ export function fuse(index: CatalogIndex, inputs: IdentifyInputs): IdentifyResul
     // the right card land at d≤12, d≥20 is pure noise. Rescale on d/20 so junk frames contribute
     // ~nothing (and the identify honestly fails) instead of producing a confident wrong card.
     const conf = (d: number) => Math.max(0, 1 - d / 20);
-    neighbors.forEach((n, i) => add(n.cardId, 0.85 * conf(n.distance) * (i === 0 ? 1 : 0.55), 'phash'));
+    // With ORB scores in hand pHash is only corroboration: on real photos its best guess is usually
+    // wrong when ORB is unsure, so it mustn't outrank ORB's own candidates.
+    const weight = orb.length > 0 ? 0.35 : 0.85;
+    neighbors.forEach((n, i) => add(n.cardId, weight * conf(n.distance) * (i === 0 ? 1 : 0.55), 'phash'));
   }
 
   if (tally.size === 0) return null;

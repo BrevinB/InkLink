@@ -17,6 +17,9 @@ for the identify pipeline.
 - `npm run build:hash-index` — precompute pHash for every local card image → `packages/phash`.
   Needs `sharp`. Run once; commit the output.
 - `npm run smoke` — load catalog + hash index, print counts (Phase 0 acceptance check).
+- `npm run build:orb-index` — precompute ORB features (the primary matcher) → `packages/phash`.
+- `node tools/identify-bench.mjs` — accuracy on 257 real table cards (needs `npm run dev` and the
+  private photos in `tools/ml/realdata`). Run it before and after any recognition change.
 - `npm test` — Vitest.
 - `npm run dev` / `npm run build` — web + server dev, production web build.
 
@@ -44,7 +47,9 @@ docs            DECISIONS.md, DATA-NOTES.md
   `/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper/` — read-only source for data/images.
 
 ## Data facts that bite (see docs/DATA-NOTES.md for the full table)
-- 19 per-set JSON files, NOT one metadata.json. Ignore `Data/.json`, `*.backup*`, `backups/`.
+- 28 per-set JSON files, NOT one metadata.json. The catalog build fails if a set with cards isn't
+  in its `SETS` table; after adding one, rebuild BOTH indexes with `INCLUDE_REMOTE_IMAGES=1`. Ignore `Data/.json`, `*.backup*`, `backups/`.
 - Canonical `setCode` = uniqueId prefix (URS→TUR, ARC→ARI, EPCOT→EFA, Winterspell→WIN).
-- 5 sets have NO local images (EPCOT, Promo Set 3, Challenge Yr 3, Winterspell, Wilds Unknown).
+- 14 odd-numbered variants have no local image; every set otherwise has local art.
+- Location scans are stored PORTRAIT (sideways). Orient by the image's shape, never the card type.
 - Images are AVIF (+ jpg dupes); local image dir is the SLUG, filename leading token is the setCode.

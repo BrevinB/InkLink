@@ -16,6 +16,7 @@ function makeRoomId(): string {
 }
 
 import { cleanName } from './sanitize.js';
+import { clientKey } from './clientKey.js';
 
 const ROOM_ID_MAX = 16;
 /** Normalize a room id identically everywhere (ws + token mint), so the LiveKit room and the
@@ -25,14 +26,12 @@ function cleanRoomId(raw: string | undefined): string {
 }
 
 const manager = new RoomManager();
-// Fly is the single proxy hop in front of this process. Trusting exactly one hop obtains the real
-// client IP without accepting an attacker-supplied leftmost X-Forwarded-For value.
-const app = Fastify({ logger: true, trustProxy: 1 });
+const app = Fastify({ logger: true });
 
 await app.register(cors, { origin: config.corsOrigin });
 await app.register(websocket);
 // Opt-in per route (global:false) so health checks and websocket upgrades aren't throttled.
-await app.register(rateLimit, { global: false });
+await app.register(rateLimit, { global: false, keyGenerator: clientKey });
 
 app.get('/health', async () => ({ ok: true, livekit: livekitUrl, devLiveKit: usingDevLiveKit }));
 

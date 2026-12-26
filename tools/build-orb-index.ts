@@ -1,6 +1,6 @@
 // Precompute ORB feature descriptors for every local card image -> packages/phash/src/generated/
-// orb-descriptors.bin (concatenated 32-byte descriptors) + orb-index.json (cardId -> [rowOffset,
-// rowCount]). The runtime two-stage matcher (pHash shortlist -> ORB re-rank) needs these: pHash is
+// orb-descriptors.bin (all 32-byte descriptors, then one (x, y) byte pair per descriptor giving its
+// position on the card) + orb-index.json (cardId -> [rowOffset, rowCount, land]). The runtime two-stage matcher (pHash shortlist -> ORB re-rank) needs these: pHash is
 // a near-duplicate hash that fails on photos of physical cards, but ORB matches local art features
 // that survive lighting/glare/perspective (see RECOGNITION.md). Needs sharp + opencv-js (Node).
 //
@@ -25,8 +25,9 @@ const IMG_ROOT = join(LEGACY_ROOT, 'Resources', 'CardImages');
 const INCLUDE_REMOTE = process.env.INCLUDE_REMOTE_IMAGES === '1';
 const REMOTE_CACHE_DIR = process.env.REMOTE_CACHE_DIR || '/tmp/inklink-card-index-cache';
 
-// Must match apps/web/src/identify/cardGeometry.ts. Most cards are portrait; Location cards are
-// landscape and get descriptors from a landscape flatten (orientation tagged per card in the index).
+// Must match apps/web/src/identify/cardGeometry.ts. A card is matched in the frame its ART FILE is
+// oriented in (tagged per card in the index). Location cards read sideways but their scans are
+// stored portrait, so go by the image's own shape, never the card type.
 const FLAT_W = 350;
 const FLAT_H = 489;
 const LAND_W = 489;
@@ -35,6 +36,10 @@ const LAND_H = 350;
 // match discrimination. 150 keeps the right card well clear of the noise floor while holding the
 // shipped blob near ~11MB (lazy-loaded once, alongside the OpenCV chunk).
 const KEYPOINTS = 150;
+// A card on a table feed is only ~150-250px wide before it's flattened, so it has none of a scan's
+// fine detail. Softening the scan to a similar resolution first keeps ORB from spending the
+// keypoint budget on features the camera can never see.
+const SOFT_W = 250;
 
 const manifest = JSON.parse(
   readFileSync(join(REPO, 'packages/card-data/src/generated/manifest.json'), 'utf8'),
@@ -44,10 +49,6 @@ const manifest = JSON.parse(
     { hasLocal: boolean; localDir?: string; localFile?: string; remote?: string | null }
   >;
 };
-const catalog = JSON.parse(
-  readFileSync(join(REPO, 'packages/card-data/src/generated/catalog.json'), 'utf8'),
-) as { cards: Array<{ id: string; type?: string }> };
-const isLocation = new Map(catalog.cards.map((c) => [c.id, c.type === 'Location']));
 
 function ready(): Promise<void> {
   return new Promise((res) => {
@@ -81,10 +82,11 @@ async function main() {
   const orb = new cv.ORB(KEYPOINTS);
   const ids = Object.keys(manifest.images);
   const chunks: Buffer[] = [];
+  const positions: Buffer[] = [];
   // [rowOffset, rowCount, land] — land=1 means descriptors come from a landscape flatten.
   const indexMap: Record<string, [number, number, number]> = {};
   let rowOffset = 0;
-  let locations = 0;
+  let landscape = 0;
   let hashed = 0;
   let skipped = 0;
   let failed = 0;
@@ -93,9 +95,6 @@ async function main() {
     const cardId = ids[i]!;
     const m = manifest.images[cardId]!;
     if (i % 200 === 0) process.stdout.write(`  ${i}/${ids.length} (${hashed} hashed)\r`);
-    const land = isLocation.get(cardId) === true;
-    const w = land ? LAND_W : FLAT_W;
-    const h = land ? LAND_H : FLAT_H;
     let mat: any, des: any, kp: any, mask: any;
     try {
       const path = await imagePath(cardId, m);
@@ -103,11 +102,20 @@ async function main() {
         skipped++;
         continue;
       }
-      const { data } = await sharp(path)
-        .resize(w, h, { fit: 'fill' })
+      const meta = await sharp(path).metadata();
+      const land = (meta.width ?? 0) > (meta.height ?? 0);
+      const w = land ? LAND_W : FLAT_W;
+      const h = land ? LAND_H : FLAT_H;
+      const soft = await sharp(path)
+        .resize(Math.round((w * SOFT_W) / FLAT_W), Math.round((h * SOFT_W) / FLAT_W), { fit: 'fill' })
+        .grayscale()
+        .png()
+        .toBuffer();
+      const data = await sharp(soft)
+        .resize(w, h, { fit: 'fill', kernel: 'linear' })
         .grayscale()
         .raw()
-        .toBuffer({ resolveWithObject: true }); // 1 channel, w*h bytes
+        .toBuffer(); // 1 channel, w*h bytes
       mat = new cv.Mat(h, w, cv.CV_8UC1);
       mat.data.set(data);
       des = new cv.Mat();
@@ -119,10 +127,17 @@ async function main() {
         // des is CV_8U, rows x 32. Copy its bytes.
         const bytes = Buffer.from(des.data.slice(0, rows * 32));
         chunks.push(bytes);
+        const at = Buffer.alloc(rows * 2);
+        for (let r = 0; r < rows; r++) {
+          const { pt } = kp.get(r);
+          at[r * 2] = Math.round((pt.x / w) * 255);
+          at[r * 2 + 1] = Math.round((pt.y / h) * 255);
+        }
+        positions.push(at);
         indexMap[cardId] = [rowOffset, rows, land ? 1 : 0];
         rowOffset += rows;
         hashed++;
-        if (land) locations++;
+        if (land) landscape++;
       } else {
         skipped++;
       }
@@ -137,7 +152,7 @@ async function main() {
     }
   }
 
-  const blob = Buffer.concat(chunks);
+  const blob = Buffer.concat([...chunks, ...positions]);
   const outDir = join(REPO, 'packages/phash/src/generated');
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'orb-descriptors.bin'), blob);
@@ -151,13 +166,14 @@ async function main() {
       landW: LAND_W,
       landH: LAND_H,
       descriptorBytes: 32,
+      positionBytes: 2,
       totalRows: rowOffset,
       count: hashed,
       cards: indexMap,
     }),
   );
   console.log(
-    `\n✓ ORB index: ${hashed} cards (${locations} landscape locations), ${rowOffset} descriptors, ${(blob.length / 1e6).toFixed(1)}MB`,
+    `\n✓ ORB index: ${hashed} cards (${landscape} landscape), ${rowOffset} descriptors, ${(blob.length / 1e6).toFixed(1)}MB`,
   );
   console.log(`  ${skipped} skipped (no image / no features), ${failed} failed`);
   console.log(`  output: ${join(outDir, 'orb-descriptors.bin')} + orb-index.json`);

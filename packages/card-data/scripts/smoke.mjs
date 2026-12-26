@@ -37,8 +37,8 @@ const cards = catalog.cards;
 console.log(`Catalog: ${cards.length} cards · ${setsFile.count} sets`);
 console.log(`Images:  ${manifest.withLocal} local · ${manifest.withoutLocal} remote-only\n`);
 
-check(cards.length > 2500, `catalog has > 2500 cards (${cards.length})`);
-check(setsFile.count === 19, `19 sets (${setsFile.count})`);
+check(cards.length > 3500, `catalog has > 3500 cards (${cards.length})`);
+check(setsFile.count === 28, `28 sets (${setsFile.count})`);
 check(cards.every((c) => c.id), 'every card has an id');
 check(new Set(cards.map((c) => c.id)).size === cards.length, 'all card ids are unique');
 check(
@@ -58,11 +58,8 @@ check(code('ursulas_return') === 'TUR', `Ursula's Return code is TUR (got ${code
 check(code('archazias_island') === 'ARI', `Archazia's Island code is ARI (got ${code('archazias_island')})`);
 check(code('winterspell') === 'WIN', `Winterspell code is WIN (got ${code('winterspell')})`);
 
-// Image-less sets are remote-only.
-const imagelessLocal = cards.filter(
-  (c) => ['epcot_festival_of_the_arts', 'promo_set_3', 'lorcana_challenge_year_3', 'winterspell', 'wilds_unknown'].includes(c.setId) && manifest.images[c.id]?.hasLocal,
-);
-check(imagelessLocal.length === 0, 'the 5 image-less sets have no local images');
+// The recognition indexes are built from local art; a big drop here means the image mapping broke.
+check(manifest.withLocal / cards.length > 0.95, `local art covers > 95% of cards (${manifest.withLocal})`);
 
 if (existsSync(HASH)) {
   const idx = read(HASH);
@@ -85,7 +82,7 @@ if (existsSync(ORB_INDEX) && existsSync(ORB_DESCRIPTORS)) {
   check(idx.count === cards.length, `ORB index covers every catalog card (${idx.count})`);
   check(Object.keys(idx.cards).length === cards.length, 'ORB index card ids are unique');
   check(
-    descriptorBytes === idx.totalRows * idx.descriptorBytes,
+    descriptorBytes === idx.totalRows * (idx.descriptorBytes + idx.positionBytes),
     `ORB descriptor file has the expected size (${descriptorBytes} bytes)`,
   );
 } else {

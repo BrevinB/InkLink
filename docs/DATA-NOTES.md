@@ -9,7 +9,7 @@
 Legacy source root (NOT in this repo):
 `/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper/`
 
-## Card catalog: 19 per-set JSON files (not one metadata.json)
+## Card catalog: 28 per-set JSON files (not one metadata.json)
 
 Cards live in `Data/<slug>.json`, each shaped `{ setName, setCode, cardCount, cards: [...] }`.
 Each card: `id, uniqueId, name, cost, type, rarity, setName, setCode, cardNumber, variant,
@@ -20,7 +20,7 @@ inkColor, inkwell, strength, willpower, lore, cardText, imageUrl, franchise`.
 - `imageUrl` — remote Lorcast CDN AVIF (`https://cards.lorcast.io/card/digital/large/...avif`).
 - `cardNumber` — int; can be `null` (e.g. ROJ/FAB `-000` rows) → handle before formatting.
 
-### Files to INCLUDE in the merge (19 sets)
+### Files to INCLUDE in the merge (28 sets)
 All `Data/<slug>.json` listed in the set table below.
 
 ### Files to EXCLUDE
@@ -42,7 +42,7 @@ All `Data/<slug>.json` listed in the set table below.
 - Empty `uniqueId` rows exist: promo_set_1 (2), into_the_inklands (5), promo_set_2 (1),
   fabled (1), reign_of_jafar (5).
 
-## Canonical set table (19 sets)
+## Canonical set table (28 sets)
 
 `setCode` below is the **canonical/joinable** code (uniqueId prefix), which differs from
 `sets.json.setCode` for several sets. `releaseOrder` is true chronological (differs from the
@@ -68,12 +68,21 @@ app's `setNumber` sort — Fabled released before Archazia's/Jafar).
 | 16 | Whispers in the Well | WIW | whispers_in_the_well | 242 | yes | avif-only; enchanted/epic/iconic 223-242 |
 | 17 | Lorcana Challenge Year 3 | C2 | lorcana_challenge_year_3 | 14 | **no** | |
 | 18 | Winterspell | **WIN** | winterspell | 242 | **no** | header UNK; cards use numeric `11-` prefix |
-| 19 | Wilds Unknown | WU | wilds_unknown | 242 | **no** | newest; no local images |
+| 19 | Wilds Unknown | WU | wilds_unknown | 243 | yes | |
+| 20 | Illumineer's Quest: Deep Trouble | Q1 | illumineers_quest_deep_trouble | 31 | yes | |
+| 21 | Illumineer's Quest: Palace Heist | Q2 | illumineers_quest_palace_heist | 35 | yes | |
+| 22 | Attack of the Vine! | AOV | attack_of_the_vine | 247 | yes | set 13 |
+| 23 | Curator's Collection: Heroines | CC1 | curators_collection_heroines_edition | 6 | yes | |
+| 24 | Promo Set 4 | P4 | promo_set_4 | 10 | yes | |
+| 25 | Promo Set PD1 | PD1 | promo_set_pd1 | 15 | yes | |
+| 26 | Illumineer's Quest: Great Hunny Rescue | Q3 | illumineers_quest_the_great_hunny_rescue | 37 | yes | |
+| 27 | Hyperia City | HYC | hyperia_city | 242 | yes | set 14 |
+| 28 | Promo Set RPH | RPH | promo_set_rph | 7 | yes | |
 
-**5 sets have NO local images** (remote Lorcast CDN only): EPCOT, Promo Set 3,
-Lorcana Challenge Year 3, Winterspell, Wilds Unknown.
+**Updated 2026-12-26:** every set now has local art; only 14 oddly numbered variants (e.g. ITI 4a-4e)
+are remote-only. The per-set counts and image notes for rows 1-18 above are from the original audit.
 
-The committed pHash and ORB recognition indexes still cover these cards: their public Lorcast
+The committed pHash and ORB recognition indexes cover these too: their public Lorcast
 images are downloaded into a temporary build cache when the index scripts run with
 `INCLUDE_REMOTE_IMAGES=1`. No remote image is needed while matching in the browser.
 

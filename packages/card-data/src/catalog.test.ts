@@ -2,9 +2,11 @@ import { describe, it, expect } from 'vitest';
 import { cards, sets, imageManifest, cardById, imageUrl, stats } from './index.js';
 
 describe('catalog', () => {
-  it('has cards across 19 sets', () => {
-    expect(cards.length).toBeGreaterThan(2500);
-    expect(sets).toHaveLength(19);
+  it('has cards across every released set', () => {
+    expect(cards.length).toBeGreaterThan(3500);
+    expect(sets).toHaveLength(28);
+    expect(sets.every((s) => s.cardCount > 0)).toBe(true);
+    expect(sets.find((s) => s.setNumber === 14)?.id).toBe('hyperia_city');
   });
 
   it('has unique ids and a manifest entry per card', () => {

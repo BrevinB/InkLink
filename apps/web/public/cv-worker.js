@@ -40,14 +40,42 @@ function loadMl() {
   }
 }
 
-// ORB re-rank state: all catalog descriptors held in ONE cv.Mat so per-card matching uses a
-// zero-copy rowRange view instead of allocating + copying a Mat for each of ~2331 cards per query
-// (that per-card allocation was the dominant cost of a whole-catalog scan).
+// ORB re-rank state. Matching runs in a small SIMD wasm module (tools/wasm/orb-match.wat) holding
+// the query and every catalog descriptor in its own memory; it gives the same matches as OpenCV's
+// BFMatcher at roughly a tenth of the time. Browsers without wasm SIMD fall back to OpenCV, with
+// all descriptors in ONE cv.Mat so each card is a zero-copy rowRange view.
 var ORB_BYTES = 32;
+var ORB_QUERY_MAX = 512; // query rows reserved per orientation (detector is capped at 500)
 var orbCards = null;  // { cardId: [rowOffset, rowCount, land] }
-var orbAllMat = null; // (totalRows x 32) CV_8U — all descriptors concatenated
+var orbPos = null;    // Uint8Array of (x, y) per descriptor row, 0-255 across the card
+var orbSimd = null;   // { match, mem, pairs, pairsAt, base } when wasm SIMD is available
+var orbAllMat = null; // fallback: (totalRows x 32) CV_8U — all descriptors concatenated
 var orbDetector = null;
 var orbMatcher = null;
+
+function loadSimdMatcher(descriptors) {
+  var url = params.get('orbWasm');
+  if (!url) return Promise.resolve(null);
+  return fetch(url)
+    .then(function (r) { return r.arrayBuffer(); })
+    .then(function (bytes) { return WebAssembly.instantiate(bytes); })
+    .then(function (m) {
+      var memory = m.instance.exports.memory;
+      var pairsAt = 2 * ORB_QUERY_MAX * ORB_BYTES; // after both query blocks
+      var base = pairsAt + ORB_QUERY_MAX * 4;
+      memory.grow(Math.ceil((base + descriptors.length) / 65536));
+      var mem = new Uint8Array(memory.buffer);
+      mem.set(descriptors, base);
+      return {
+        match: m.instance.exports.match,
+        mem: mem,
+        pairsAt: pairsAt,
+        pairs: new Uint16Array(memory.buffer, pairsAt, ORB_QUERY_MAX * 2),
+        base: base,
+      };
+    })
+    .catch(function () { return null; });
+}
 
 function loadOrbData() {
   var idxUrl = params.get('orbIdx');
@@ -63,9 +91,16 @@ function loadOrbData() {
     })
     .then(function (r) { return r.arrayBuffer(); })
     .then(function (buf) {
-      orbAllMat = new cv.Mat(totalRows, ORB_BYTES, cv.CV_8U);
-      orbAllMat.data.set(new Uint8Array(buf));
-      self.postMessage({ type: 'orb-ready' });
+      var descriptors = new Uint8Array(buf, 0, totalRows * ORB_BYTES);
+      orbPos = new Uint8Array(buf, totalRows * ORB_BYTES);
+      return loadSimdMatcher(descriptors).then(function (simd) {
+        orbSimd = simd;
+        if (!simd) {
+          orbAllMat = new cv.Mat(totalRows, ORB_BYTES, cv.CV_8U);
+          orbAllMat.data.set(descriptors);
+        }
+        self.postMessage({ type: 'orb-ready', message: simd ? 'simd' : 'opencv' });
+      });
     })
     .catch(function (e) { self.postMessage({ type: 'orb-error', message: String(e) }); });
 }
@@ -192,8 +227,10 @@ function flattenFromQuad(img, quad) {
 // Primary localize: edge detection first (precise on clean/plain scenes), then the ML segmenter as
 // a fallback when edges find nothing (busy playmats, steep angles — exactly where edges drown).
 // Async because ML inference (ort) is async. Returns {portrait, landscape} or null.
-function localizeAndFlatten(img, cx, cy, maxAreaFrac) {
-  var edgeQuad = findQuadEdges(img, cx, cy, maxAreaFrac);
+// skipEdges goes straight to the segmenter, for a second opinion when the edge quad matched nothing
+// (edges sometimes lock onto the art box inside the card).
+function localizeAndFlatten(img, cx, cy, maxAreaFrac, skipEdges) {
+  var edgeQuad = skipEdges ? null : findQuadEdges(img, cx, cy, maxAreaFrac);
   if (edgeQuad) return Promise.resolve(flattenFromQuad(img, edgeQuad));
   return mlLocalizeQuad(img, cx, cy).then(function (quad) {
     return quad ? flattenFromQuad(img, quad) : null;
@@ -264,7 +301,8 @@ function mlLocalizeQuad(img, cx, cy) {
   }).catch(function () { return null; });
 }
 
-// Compute ORB descriptors for one flattened ImageData (or null). Caller owns deletion of the Mat.
+// Compute ORB features for one flattened ImageData: { des, xy, w, h } with xy in output pixels, or
+// null. Caller owns deletion of des.
 function describeFlat(img) {
   if (!img) return null;
   var src = cv.matFromImageData(img);
@@ -275,7 +313,14 @@ function describeFlat(img) {
   try {
     cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
     orbDetector.detectAndCompute(gray, mask, kp, des);
-    return des.rows >= 8 ? des : (des.delete(), null);
+    if (des.rows < 8) { des.delete(); return null; }
+    var xy = new Float32Array(des.rows * 2);
+    for (var i = 0; i < des.rows; i++) {
+      var pt = kp.get(i).pt;
+      xy[i * 2] = pt.x;
+      xy[i * 2 + 1] = pt.y;
+    }
+    return { des: des, xy: xy, w: img.width, h: img.height };
   } catch (e) {
     des.delete();
     return null;
@@ -287,30 +332,82 @@ function describeFlat(img) {
   }
 }
 
-function countGood(qdes, rowOff, rows) {
+function queryBytes(des) {
+  return des.data.subarray(0, Math.min(des.rows, ORB_QUERY_MAX) * ORB_BYTES);
+}
+
+// OpenCV fallback for the wasm matcher: fills cvPairs with (queryRow, trainRow), returns the count.
+var cvPairs = new Uint16Array(ORB_QUERY_MAX * 2);
+function matchWithCv(qdes, rowOff, rows) {
   var tdes = orbAllMat.rowRange(rowOff, rowOff + rows); // zero-copy view into the catalog Mat
   var matches = new cv.DMatchVectorVector();
-  var good = 0;
+  var n = 0;
   try {
     orbMatcher.knnMatch(qdes, tdes, matches, 2);
-    for (var m = 0; m < matches.size(); m++) {
+    for (var m = 0; m < matches.size() && n < ORB_QUERY_MAX; m++) {
       var pair = matches.get(m);
-      if (pair.size() >= 2 && pair.get(0).distance < 0.75 * pair.get(1).distance) good++;
+      if (pair.size() >= 2 && pair.get(0).distance < 0.75 * pair.get(1).distance) {
+        cvPairs[n * 2] = pair.get(0).queryIdx;
+        cvPairs[n * 2 + 1] = pair.get(0).trainIdx;
+        n++;
+      }
       pair.delete();
     }
   } finally {
     matches.delete();
     tdes.delete(); // deletes the view header only, not orbAllMat's data
   }
-  return good;
+  return n;
+}
+
+// Geometric check. A raw match count rewards cards with generic texture, which pick up ~30 stray
+// matches against anything. On the right card the matched features also sit in the same PLACE, so
+// count only the largest group of matches that agree on one small offset (the flatten is never
+// pixel-exact), trying the card both ways up. Each catalog feature counts once.
+var MAX_SHIFT = 90; // px in the flattened frame
+var SHIFT_AGREE = 20;
+var dxs = new Float32Array(ORB_QUERY_MAX);
+var dys = new Float32Array(ORB_QUERY_MAX);
+function countAligned(pairs, n, q, rowOff) {
+  var best = 0;
+  for (var flip = 0; flip < 2; flip++) {
+    var k = 0;
+    var seen = new Set();
+    for (var i = 0; i < n; i++) {
+      var qi = pairs[i * 2];
+      var row = rowOff + pairs[i * 2 + 1];
+      var tx = orbPos[row * 2];
+      var ty = orbPos[row * 2 + 1];
+      var qx = q.xy[qi * 2];
+      var qy = q.xy[qi * 2 + 1];
+      var dx = (flip ? q.w - qx : qx) - (tx / 255) * q.w;
+      var dy = (flip ? q.h - qy : qy) - (ty / 255) * q.h;
+      if (Math.abs(dx) >= MAX_SHIFT || Math.abs(dy) >= MAX_SHIFT) continue;
+      var key = tx * 256 + ty;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      dxs[k] = dx;
+      dys[k] = dy;
+      k++;
+    }
+    if (k <= best) continue;
+    for (var a = 0; a < k; a++) {
+      var agree = 0;
+      for (var b = 0; b < k; b++) {
+        if (Math.abs(dxs[a] - dxs[b]) < SHIFT_AGREE && Math.abs(dys[a] - dys[b]) < SHIFT_AGREE) agree++;
+      }
+      if (agree > best) best = agree;
+    }
+  }
+  return best;
 }
 
 // Re-rank a pHash shortlist by ORB feature matches against the flattened card. ORB survives the
 // photo-vs-scan domain gap that wrecks pHash: the right card lands ~5-10x the good-match count of
 // any wrong one. Each candidate is matched against the query flatten for ITS stored orientation
-// (portrait, or landscape for Location cards). Returns [{cardId, good}] sorted desc, or null.
+// (portrait, or landscape if its scan is). Returns [{cardId, good}] sorted desc, or null.
 function orbRerank(portraitImg, landscapeImg, shortlist) {
-  if (!orbAllMat || !orbCards) return null;
+  if ((!orbSimd && !orbAllMat) || !orbCards) return null;
   if (!orbDetector) orbDetector = new cv.ORB(500);
   if (!orbMatcher) orbMatcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
 
@@ -319,6 +416,11 @@ function orbRerank(portraitImg, landscapeImg, shortlist) {
   var ranked = [];
   try {
     if (!qPortrait && !qLandscape) return [];
+    var landQueryAt = ORB_QUERY_MAX * ORB_BYTES;
+    if (orbSimd) {
+      if (qPortrait) orbSimd.mem.set(queryBytes(qPortrait.des), 0);
+      if (qLandscape) orbSimd.mem.set(queryBytes(qLandscape.des), landQueryAt);
+    }
     // Empty shortlist => match the WHOLE catalog. A full scan (no coarse pre-rank that could drop
     // the right card) keeps accuracy; the cv.Mat row-view matching keeps it as fast as it can be.
     var ids = shortlist && shortlist.length ? shortlist : Object.keys(orbCards);
@@ -326,17 +428,23 @@ function orbRerank(portraitImg, landscapeImg, shortlist) {
       var cardId = ids[i];
       var entry = orbCards[cardId];
       if (!entry) continue;
-      var qdes = entry[2] === 1 ? qLandscape : qPortrait;
-      if (!qdes) continue;
-      ranked.push({ cardId: cardId, good: countGood(qdes, entry[0], entry[1]) });
+      var land = entry[2] === 1;
+      var q = land ? qLandscape : qPortrait;
+      if (!q) continue;
+      var n = orbSimd
+        ? orbSimd.match(
+            land ? landQueryAt : 0, Math.min(q.des.rows, ORB_QUERY_MAX),
+            orbSimd.base + entry[0] * ORB_BYTES, entry[1], orbSimd.pairsAt)
+        : matchWithCv(q.des, entry[0], entry[1]);
+      ranked.push({ cardId: cardId, good: countAligned(orbSimd ? orbSimd.pairs : cvPairs, n, q, entry[0]) });
     }
     ranked.sort(function (a, b) { return b.good - a.good; });
     return ranked;
   } catch (err) {
     return [];
   } finally {
-    if (qPortrait) qPortrait.delete();
-    if (qLandscape) qLandscape.delete();
+    if (qPortrait) qPortrait.des.delete();
+    if (qLandscape) qLandscape.des.delete();
   }
 }
 
@@ -362,7 +470,7 @@ self.onmessage = function (e) {
 
   var img = new ImageData(new Uint8ClampedArray(req.buf), req.width, req.height);
   Promise.resolve()
-    .then(function () { return localizeAndFlatten(img, req.x, req.y, req.maxAreaFrac); })
+    .then(function () { return localizeAndFlatten(img, req.x, req.y, req.maxAreaFrac, req.skipEdges); })
     .catch(function () { return null; })
     .then(function (result) { replyLocalize(req.id, result); });
 };
