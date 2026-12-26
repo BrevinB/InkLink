@@ -55,6 +55,11 @@ let readyResolve: (() => void) | null = null;
 const readyPromise = new Promise<void>((r) => {
   readyResolve = r;
 });
+/** Settles once the worker can match cards, or has failed and never will. */
+let matcherSettled: (() => void) | null = null;
+const matcherPromise = new Promise<void>((r) => {
+  matcherSettled = r;
+});
 let nextId = 1;
 const pending = new Map<number, (msg: WorkerReply) => void>();
 
@@ -78,15 +83,18 @@ function getWorker(): Worker {
       }
       if (msg.type === 'orb-ready') {
         orbReady = true;
+        matcherSettled?.();
         console.log(`[cv] ORB descriptors loaded (${msg.message ?? 'opencv'} matcher)`);
         return;
       }
       if (msg.type === 'init-error') {
         console.warn('[cv] OpenCV failed to initialize in the worker:', msg.message);
+        matcherSettled?.();
         return;
       }
       if (msg.type === 'orb-error') {
         console.warn('[cv] ORB descriptors failed to load:', msg.message);
+        matcherSettled?.();
         return;
       }
       if (msg.type === 'ml-ready') {
@@ -103,7 +111,10 @@ function getWorker(): Worker {
       pending.delete(msg.id);
       resolve(msg);
     };
-    worker.onerror = (e) => console.warn('[cv] worker error:', e.message);
+    worker.onerror = (e) => {
+      console.warn('[cv] worker error:', e.message);
+      matcherSettled?.();
+    };
   }
   return worker;
 }
@@ -114,8 +125,17 @@ export function warmCv(): void {
   getWorker();
 }
 
-/** True once the worker is usable, waiting up to maxMs. Call once per identify (not per frame)
- *  so a still-compiling worker costs one wait, not one per sampled frame. */
+/** Wait (up to maxMs) for the first-use download of OpenCV and the card index. Without the index
+ *  almost nothing can be identified, so a first click should wait for it rather than fail. Returns
+ *  early if either failed to load; the pipeline then does what it can with OCR and pHash. */
+export async function matcherReadyWithin(maxMs: number): Promise<boolean> {
+  if (cvDisabled()) return false;
+  getWorker();
+  await Promise.race([matcherPromise, new Promise((r) => setTimeout(r, maxMs))]);
+  return orbReady;
+}
+
+/** True once OpenCV alone is usable (localization, not matching), waiting up to maxMs. */
 export async function cvReadyWithin(maxMs: number): Promise<boolean> {
   if (cvDisabled()) return false;
   getWorker();

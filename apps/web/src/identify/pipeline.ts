@@ -6,7 +6,7 @@ import type { IdentifyResult } from '@inklink/shared';
 import type { CatalogIndex } from './catalogIndex.js';
 import { fuse, orbIsClear } from './fuse.js';
 import { grabAroundClick, grabFrame, grabRegion, type GrabbedFrame } from './grabFrame.js';
-import { CARD_ASPECT, FLAT_H, FLAT_W, cvReadyWithin, localizeAndFlatten, orbRerank, type Flattened, type OrbResult } from './opencv.js';
+import { CARD_ASPECT, FLAT_H, FLAT_W, localizeAndFlatten, matcherReadyWithin, orbRerank, type Flattened, type OrbResult } from './opencv.js';
 import { LAND_H, LAND_W } from './cardGeometry.js';
 
 import { ocrLines } from './ocr.js';
@@ -115,6 +115,7 @@ interface MatchOpts {
   retries?: Array<() => Promise<Flattened | null>>;
 }
 
+const FIRST_LOAD_MS = 60_000; // ~26MB on first use, browser-cached after
 const SLOW_SCAN_MS = 2_500;
 const FAST_ACCEPT = 0.85; // confidence at/above which we skip waiting on OCR
 
@@ -165,8 +166,7 @@ export async function identifyAt(
   index: CatalogIndex,
   opts: IdentifyOptions = {},
 ): Promise<IdentifyResult | null> {
-  const cvUp = await cvReadyWithin(4_000);
-  if (!cvUp) console.warn('[identify] OpenCV not ready — centered-crop fallback this round');
+  if (!(await matcherReadyWithin(FIRST_LOAD_MS))) console.warn('[identify] card index not loaded — OCR/pHash only this round');
   console.log('[identify] sampling frames…');
   const ts = performance.now();
   const frames = await sampleFrames(video, clientX, clientY, opts.frames ?? 2, opts.gapMs ?? 110);
@@ -211,7 +211,7 @@ export async function identifyRegion(
   c1y: number,
   index: CatalogIndex,
 ): Promise<IdentifyResult | null> {
-  await cvReadyWithin(4_000);
+  await matcherReadyWithin(FIRST_LOAD_MS);
   const region = grabRegion(video, c0x, c0y, c1x, c1y);
   if (!region) return null;
   // Localize the card within the box (high area cap — the card fills most of the crop), so an

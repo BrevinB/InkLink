@@ -8,7 +8,7 @@
 // in cardGeometry.ts). Protocol matches opencv.ts:
 //   localize: {id,width,height,buf,x,y} in -> {id, buf|null, width?, height?}
 //   orb     : {id,kind:'orb',width,height,buf,shortlist:[cardId]} in -> {id, ranked:[{cardId,good}]}
-// {type:'ready'} fires once cv is up (localize usable); ORB descriptors stream in lazily after.
+// {type:'ready'} fires once cv is up (localize usable); {type:'orb-ready'} once matching works too.
 /* global cv */
 
 var params = new URLSearchParams(self.location.search);
@@ -93,12 +93,13 @@ function loadOrbData() {
     .then(function (buf) {
       var descriptors = new Uint8Array(buf, 0, totalRows * ORB_BYTES);
       orbPos = new Uint8Array(buf, totalRows * ORB_BYTES);
-      return loadSimdMatcher(descriptors).then(function (simd) {
-        orbSimd = simd;
+      return Promise.all([loadSimdMatcher(descriptors), cvReady]).then(function (r) {
+        var simd = r[0];
         if (!simd) {
           orbAllMat = new cv.Mat(totalRows, ORB_BYTES, cv.CV_8U);
           orbAllMat.data.set(descriptors);
         }
+        orbSimd = simd;
         self.postMessage({ type: 'orb-ready', message: simd ? 'simd' : 'opencv' });
       });
     })
@@ -106,12 +107,15 @@ function loadOrbData() {
 }
 
 var ready = false;
+var cvReadyResolve;
+var cvReady = new Promise(function (resolve) { cvReadyResolve = resolve; });
+loadOrbData(); // ~18MB: download alongside OpenCV rather than after it
 try {
   importScripts(params.get('cv'));
   function onCvReady() {
     ready = true;
     self.postMessage({ type: 'ready' });
-    loadOrbData();
+    cvReadyResolve();
     loadMl();
   }
   if (typeof cv !== 'undefined' && cv && cv.Mat) {
