@@ -5,8 +5,7 @@
 Phases 0-4 are done and deployed (see `DEPLOY.md` for URLs). The catalog has 3,561 cards in 28 sets,
 through Hyperia City. Click-to-identify scores 98.8% top-1 on real photos at ~1.1s (`RECOGNITION.md`).
 
-Open: a full game between two networks, more test photos from other cameras/tables, CI, room state
-that survives a server restart, face-cam PiP, Phase 5 stretch features.
+Open: a full game between two networks, more test photos from other cameras/tables, CI, face-cam PiP, Phase 5 stretch features.
 
 ## Original build log (June 2026, historical)
 
