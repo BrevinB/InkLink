@@ -141,6 +141,9 @@ await check("Ann identifies a card in Bob's feed", async () => {
   const text = await ann.locator('aside').first().innerText();
   return text.includes('Sunglasses') || text.slice(0, 120);
 }, 60_000);
+await check('The card image loads', () =>
+  ann.$$eval('aside img', (imgs) => (imgs.length > 0 && imgs[0].naturalWidth > 100) || imgs.map((i) => i.src).join()),
+);
 if (process.env.SHOT) await ann.screenshot({ path: process.env.SHOT });
 
 await browser.close();

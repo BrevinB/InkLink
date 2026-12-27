@@ -1,8 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run build",
-  "outputDirectory": "apps/web/dist",
-  "installCommand": "npm install",
   "framework": null,
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+  "installCommand": "true",
+  "buildCommand": "mkdir -p .vercel-redirect && echo moved > .vercel-redirect/moved.txt",
+  "outputDirectory": ".vercel-redirect",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "destination": "https://inklink.pgrjbsgk5t.workers.dev/:path*",
+      "permanent": false
+    }
+  ]
 }
