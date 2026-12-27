@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ConnectionState } from 'livekit-client';
-import type { RoomLayout } from '@inklink/shared';
+import type { PlayerSlot, RoomLayout } from '@inklink/shared';
 import { Disclaimer } from '../components/Disclaimer.js';
-import { getToken } from '../lib/api.js';
 import { getIdentity, getStoredName, setStoredName } from '../lib/identity.js';
-import { type LiveKitConnectOptions, useLiveKitRoom } from '../lib/useLiveKitRoom.js';
+import { useMedia } from '../lib/useMedia.js';
 import { useRoomState } from '../lib/useRoomState.js';
 import { JoinForm } from './JoinForm.js';
 import { VideoGrid, type Seat } from './VideoGrid.js';
@@ -14,6 +12,8 @@ import { CardPeek } from '../identify/ui/CardPeek.js';
 import { HistoryRail } from '../identify/ui/HistoryRail.js';
 import { GameAidsPanel } from '../gameaids/GameAidsPanel.js';
 import { SetupHelper, SETUP_SEEN_KEY } from './SetupHelper.js';
+
+const NO_PLAYERS: PlayerSlot[] = [];
 
 // Where the "Feedback" link points. Override with VITE_FEEDBACK_URL (a Google Form is friendlier
 // for non-dev testers than GitHub issues, which needs an account).
@@ -27,9 +27,7 @@ export function RoomView() {
 
   const [name, setName] = useState(getStoredName());
   const [joined, setJoined] = useState(false);
-  const [lk, setLk] = useState<LiveKitConnectOptions | null>(null);
   const [deviceId, setDeviceId] = useState<string | undefined>();
-  const [videoAuthError, setVideoAuthError] = useState<string | null>(null);
   const [showCounters, setShowCounters] = useState(true);
   const [showSetup, setShowSetup] = useState(() => localStorage.getItem(SETUP_SEEN_KEY) !== '1');
 
@@ -40,59 +38,22 @@ export function RoomView() {
 
   const conn = joined ? { roomId, identity, name } : null;
   const { roomState, connected, admissionTicket, fatalError, send } = useRoomState(conn);
-  const { participants, state, error, cameraError, micEnabled, toggleMic } = useLiveKitRoom(lk);
+  const players = roomState?.players ?? NO_PLAYERS;
+  // The ticket only arrives once the server has admitted us, so video can't start before that. A
+  // fatal rejection (room full) ends it: don't keep the camera on behind the error screen.
+  const { participants, status, error, cameraError, micEnabled, toggleMic, reconnect } = useMedia(
+    joined && !fatalError ? { roomId, identity, name, deviceId } : null,
+    admissionTicket,
+    players,
+  );
   const identifier = useIdentify();
-  const [rejoining, setRejoining] = useState(false);
 
   async function handleJoin(playerName: string, deviceId: string | undefined) {
     setStoredName(playerName);
     setName(playerName);
     setDeviceId(deviceId);
-    setVideoAuthError(null);
     setJoined(true);
   }
-
-  // Join the state room first. The server sends a capability only after accepting this socket;
-  // presenting that capability is what authorizes a LiveKit token for the same room + identity.
-  useEffect(() => {
-    if (!joined || !admissionTicket || lk || fatalError) return;
-    let cancelled = false;
-    setVideoAuthError(null);
-    getToken(roomId, identity, name, admissionTicket)
-      .then((tok) => {
-        if (!cancelled) setLk({ url: tok.url, token: tok.token, deviceId });
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setVideoAuthError(err instanceof Error ? err.message : 'Failed to authorize video');
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [joined, admissionTicket, lk, fatalError, roomId, identity, name, deviceId]);
-
-  /** Recover from a dropped LiveKit session: mint a fresh token (a new token string re-runs the
-   *  connect effect with a fresh Room) while keeping the chosen camera. */
-  async function rejoin() {
-    setRejoining(true);
-    setVideoAuthError(null);
-    try {
-      if (!admissionTicket) throw new Error('Waiting for room admission');
-      const tok = await getToken(roomId, identity, name, admissionTicket);
-      setLk((prev) => ({ url: tok.url, token: tok.token, deviceId: prev?.deviceId ?? deviceId }));
-    } catch (err) {
-      setVideoAuthError(err instanceof Error ? err.message : 'Failed to authorize video');
-    } finally {
-      setRejoining(false);
-    }
-  }
-
-  // A fatal ws rejection (room full) means we're not in this room — stop publishing video too,
-  // otherwise the camera keeps streaming to LiveKit behind the error screen.
-  useEffect(() => {
-    if (fatalError) setLk(null);
-  }, [fatalError]);
 
   if (!joined) {
     return (
@@ -105,7 +66,6 @@ export function RoomView() {
     );
   }
 
-  const players = roomState?.players ?? [];
   const seats: Seat[] = participants.map((info) => {
     const p = players.find((pl) => pl.id === info.identity);
     return { info, name: p?.name ?? info.name, lore: p?.lore };
@@ -124,13 +84,8 @@ export function RoomView() {
     }
   }
 
-  const connecting =
-    state === ConnectionState.Connecting ||
-    (!connected && joined) ||
-    (!lk && !videoAuthError && !fatalError);
-  // Video down while the rest of the session is up — initial connect failure (`error` set) or a
-  // mid-session drop (server restart, resume window exceeded). Offer a rejoin instead of freezing.
-  const videoDown = state === ConnectionState.Disconnected && !connecting;
+  // MediaClient retries by itself; this is after it gives up.
+  const videoDown = status === 'disconnected';
 
   if (fatalError) {
     return (
@@ -165,7 +120,7 @@ export function RoomView() {
         </button>
 
         <span className="ml-2 text-xs text-ink-300/50">
-          {state}
+          {status}
           {error ? ` · ${error}` : ''}
           {cameraError ? ` · camera: ${cameraError}` : ''}
           {!connected && (
@@ -233,28 +188,17 @@ export function RoomView() {
         {videoDown ? (
           <div className="grid h-full place-items-center px-6 text-center">
             <div className="max-w-md space-y-3">
-              <p className="text-red-400">
-                {error || videoAuthError
-                  ? "Couldn't connect to the video server."
-                  : 'Video connection lost.'}
-              </p>
-              {(error || videoAuthError) && (
-                <p className="text-sm text-ink-300/60">{error ?? videoAuthError}</p>
-              )}
+              <p className="text-red-400">Couldn't connect to the video server.</p>
+              {error && <p className="text-sm text-ink-300/60">{error}</p>}
               <button
-                onClick={rejoin}
-                disabled={rejoining}
-                className="rounded-md bg-ink-500 px-4 py-2 text-sm text-white hover:bg-ink-500/80 disabled:opacity-50"
+                onClick={reconnect}
+                className="rounded-md bg-ink-500 px-4 py-2 text-sm text-white hover:bg-ink-500/80"
               >
-                {rejoining ? 'Reconnecting…' : 'Reconnect'}
+                Reconnect
               </button>
-              <p className="text-xs text-ink-300/40">
-                In local dev, make sure <code className="font-mono">livekit-server --dev</code> is
-                running and the API server points at it.
-              </p>
             </div>
           </div>
-        ) : connecting && seats.length === 0 ? (
+        ) : !roomState ? (
           <div className="grid h-full place-items-center text-ink-300/50">Connecting to the table…</div>
         ) : (
           <VideoGrid

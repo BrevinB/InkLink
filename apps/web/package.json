@@ -14,7 +14,6 @@
     "@inklink/phash": "*",
     "@inklink/shared": "*",
     "@techstark/opencv-js": "^4.10.0-release.1",
-    "livekit-client": "^2.7.2",
     "onnxruntime-web": "^1.19.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

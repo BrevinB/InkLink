@@ -12,7 +12,7 @@ up a high-res image** — no more holding cards up to the cam.
 | Phase | What | State |
 |-------|------|-------|
 | 0 | Scaffold + card-data + pHash index | ✅ done |
-| 1 | Video rooms (LiveKit) | ✅ done |
+| 1 | Video rooms (Cloudflare SFU) | ✅ done |
 | 2 | Click-to-identify (OpenCV.js + ORB + pHash + Tesseract.js) | ✅ done |
 | 3 | Game aids (lore/turn/ink counters) | ✅ done |
 | 4 | Polish & resilience | ✅ done |
@@ -42,18 +42,13 @@ built this way and cover all 3,561 catalog cards.
 ### Running the rooms (Phase 1)
 
 ```bash
-# 1. Start a local LiveKit dev server (well-known devkey/secret — no signup):
-#    brew install livekit  (or see https://docs.livekit.io)
-livekit-server --dev
-
-# 2. In another terminal, boot the Worker + web client:
-npm run dev          # web on :5173, proxying to the Worker on :8787
-
-# 3. Open http://localhost:5173 in two tabs/devices, create a room in one,
-#    paste the URL into the other. Each publishes its overhead camera.
+npx playwright install chromium   # once: local video runs through a headless browser
+npm run dev                       # web on :5173, Worker on :8787, local video on :8790
 ```
+Open http://localhost:5173 in two browsers, create a room in one, paste the URL into the other.
+Each publishes its overhead camera. No accounts needed.
 
-Production is one Cloudflare Worker plus LiveKit Cloud: `npm run deploy`, see `DEPLOY.md`.
+Production runs entirely on Cloudflare: `npm run deploy`, see `DEPLOY.md`.
 
 The legacy *Ink Well Keeper* assets (card JSON + ~5.5k AVIF images) live **outside this repo** at
 `/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper/`. The build scripts read from there
@@ -64,7 +59,7 @@ self-contained — it does not need the legacy assets at runtime (images come fr
 
 ```
 apps/web        React+TS+Vite client            (Phase 1)
-apps/server     Cloudflare Worker: rooms + LiveKit tokens
+apps/server     Cloudflare Worker: rooms + video signalling
 packages/shared zod schemas (RoomState, IdentifyResult, messages)
 packages/card-data  normalized 3,561-card catalog + image manifest + helpers
 packages/phash  DCT-64 perceptual hash + Hamming nearest-neighbor index

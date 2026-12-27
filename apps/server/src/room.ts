@@ -6,6 +6,7 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   ClientMessageSchema,
   MAX_PLAYERS,
+  type PlayerMedia,
   type RoomState,
   type ServerMessage,
 } from '@inklink/shared';
@@ -24,6 +25,10 @@ export const PLAYER_GRACE_MS = 90_000;
 export const EMPTY_ROOM_MS = 60 * 60_000;
 /** Occupied rooms re-check themselves in case a socket vanished without a close event. */
 const OCCUPIED_CHECK_MS = 10 * 60_000;
+/** Normal, going away (tab closed), and close() without a code. */
+const DELIBERATE_CLOSE = new Set([1000, 1001, 1005]);
+/** One to send and one to receive per tab, plus replacements after a dropped connection. */
+const MAX_MEDIA_SESSIONS = 8;
 
 interface StoredRoom {
   state: RoomState;
@@ -31,6 +36,8 @@ interface StoredRoom {
   emptySince: number;
   /** identity -> ms when their last socket left. */
   disconnectedAt: Record<string, number>;
+  /** identity -> video sessions they opened, newest last. Kept out of the broadcast state. */
+  mediaSessions?: Record<string, string[]>;
 }
 
 /** Survives hibernation alongside each socket. */
@@ -63,12 +70,35 @@ export class Room extends DurableObject<Env> {
     return { exists: !!room, playerCount: room?.state.players.length ?? 0 };
   }
 
-  /** A media token may only be minted for the exact identity of a live admitted socket. */
-  canMintToken(identity: string, ticket: string): boolean {
-    return this.sockets().some((ws) => {
+  /** Video requests need the ticket of a live admitted socket, and only touch their own session. */
+  ownsMedia(identity: string, ticket: string, session?: string): boolean {
+    const admitted = this.sockets().some((ws) => {
       const seat = seatOf(ws);
       return seat?.identity === identity && seat.ticket === ticket;
     });
+    if (!admitted) return false;
+    return !session || !!this.load()?.mediaSessions?.[identity]?.includes(session);
+  }
+
+  addMediaSession(identity: string, session: string): void {
+    const room = this.load();
+    if (!room) return;
+    const owned = [...(room.mediaSessions?.[identity] ?? []), session].slice(-MAX_MEDIA_SESSIONS);
+    room.mediaSessions = { ...room.mediaSessions, [identity]: owned };
+    this.save(room);
+  }
+
+  publications(): PlayerMedia[] {
+    return this.load()?.state.players.flatMap((p) => p.media ?? []) ?? [];
+  }
+
+  setMedia(identity: string, media: PlayerMedia | undefined): void {
+    const room = this.load();
+    if (!room) return;
+    const players = room.state.players.map((p) => (p.id === identity ? { ...p, media } : p));
+    room.state = { ...room.state, players };
+    this.save(room);
+    this.broadcast(room.state);
   }
 
   /** WebSocket upgrade. The Worker has already validated and normalized the query. */
@@ -147,7 +177,12 @@ export class Room extends DurableObject<Env> {
     this.broadcast(next);
   }
 
-  override async webSocketClose(ws: WebSocket): Promise<void> {
+  override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    // The tab was closed or left on purpose, so its video is gone too. After a network drop or a
+    // deploy (any other code) video is probably still flowing: leave it announced. If the player has
+    // another tab sending video, that one notices and announces itself.
+    const identity = seatOf(ws)?.identity;
+    if (identity && DELIBERATE_CLOSE.has(code)) this.setMedia(identity, undefined);
     await this.leave(ws);
   }
 
@@ -202,6 +237,7 @@ export class Room extends DurableObject<Env> {
       if (now - when < PLAYER_GRACE_MS) continue;
       room.state = removePlayer(room.state, identity);
       delete room.disconnectedAt[identity];
+      delete room.mediaSessions?.[identity];
     }
   }
 

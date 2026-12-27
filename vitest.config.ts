@@ -18,9 +18,8 @@ export default defineConfig({
             wrangler: { configPath: './apps/server/wrangler.jsonc' },
             miniflare: {
               bindings: {
-                LIVEKIT_URL: 'wss://test.livekit.cloud',
-                LIVEKIT_API_KEY: 'test-key',
-                LIVEKIT_API_SECRET: 'test-secret-that-is-long-enough-for-hs256',
+                SFU_APP_ID: 'test-app',
+                SFU_APP_SECRET: 'test-secret',
               },
             },
           }),

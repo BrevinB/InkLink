@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Landing } from './rooms/Landing.js';
 
-// RoomView pulls in livekit-client, the card catalog, and (lazily) OpenCV/Tesseract — keep it out
+// RoomView pulls in the card catalog, and (lazily) OpenCV/Tesseract — keep it out
 // of the landing bundle.
 const RoomView = lazy(() => import('./rooms/RoomView.js').then((m) => ({ default: m.RoomView })));
 

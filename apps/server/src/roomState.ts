@@ -1,5 +1,5 @@
 // Pure room-state reducers. The server is the authority for room state (names/lore/turn/layout);
-// LiveKit carries media separately, keyed by participant identity. Last-write-wins. These are
+// Video flows separately through the SFU; state only says who is sending what. Last-write-wins. These are
 // pure functions (new state out) so they're trivially unit-testable.
 import {
   type RoomState,

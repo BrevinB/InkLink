@@ -1,11 +1,10 @@
-// InkLink Worker: REST (room create/lookup + LiveKit token) and the WebSocket upgrade, each routed
-// to the room's Durable Object. The web client is served from the same origin as static assets, so
-// there is no CORS; media goes over LiveKit.
-import { z } from 'zod';
+// InkLink Worker: REST (room create/lookup + video signalling) and the WebSocket upgrade, each
+// routed to the room's Durable Object. The web client is served from the same origin as static
+// assets, so there is no CORS. Video itself flows between browsers and Cloudflare's SFU, not here.
 import type { Env } from './env.js';
-import { livekitConfig, mintToken } from './livekit.js';
+import { handleMedia } from './media.js';
 import { rejectSocket } from './room.js';
-import { cleanName } from './sanitize.js';
+import { sfuConfig, SfuError } from './sfu.js';
 
 export { Room } from './room.js';
 
@@ -15,16 +14,9 @@ function makeRoomId(): string {
   return Array.from(bytes, (b) => ROOM_ALPHABET[b % ROOM_ALPHABET.length]).join('');
 }
 
-/** Normalize ids identically everywhere (ws + token mint), so the LiveKit room and the state room
- *  can never diverge on ids longer than the cap. */
+/** Normalize ids identically everywhere, so every route reaches the same room. */
 const cleanRoomId = (raw: string | null) => (raw ?? '').trim().slice(0, 16);
 const cleanIdentity = (raw: string | null | undefined) => (raw ?? '').trim().slice(0, 64);
-
-const TokenRequestSchema = z.object({
-  identity: z.string(),
-  name: z.string().optional(),
-  ticket: z.string(),
-});
 
 const roomStub = (env: Env, roomId: string) => env.ROOMS.get(env.ROOMS.idFromName(roomId));
 
@@ -36,7 +28,7 @@ async function overLimit(limiter: RateLimit, request: Request): Promise<boolean>
   return !success;
 }
 
-/** Other sites must not be able to drive a visitor's browser into our rooms or LiveKit quota. */
+/** Other sites must not be able to drive a visitor's browser into our rooms or video quota. */
 function isCrossOrigin(request: Request, url: URL): boolean {
   const origin = request.headers.get('origin');
   return !!origin && URL.parse(origin)?.host !== url.host;
@@ -48,12 +40,12 @@ export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
     const { pathname } = url;
-    const livekit = livekitConfig(env, url.hostname);
+    const sfu = sfuConfig(env, url.hostname);
 
     if (pathname === '/health') {
       return Response.json(
-        { ok: !!livekit, livekit: livekit?.url ?? null },
-        { status: livekit ? 200 : 503 },
+        { ok: !!sfu, video: sfu ? 'configured' : 'missing SFU_APP_ID / SFU_APP_SECRET' },
+        { status: sfu ? 200 : 503 },
       );
     }
 
@@ -81,7 +73,7 @@ export default {
       return Response.json({ roomId });
     }
 
-    const match = /^\/api\/rooms\/([^/]+)(\/token)?$/.exec(pathname);
+    const match = /^\/api\/rooms\/([^/]+)(?:\/media\/([a-z]+))?$/.exec(pathname);
     if (!match) return fail(404, 'Not found');
     let rawId: string;
     try {
@@ -98,19 +90,17 @@ export default {
       return Response.json({ roomId, ...(await roomStub(env, roomId).info()) });
     }
 
-    // Mint a LiveKit join token. This is what consumes the LiveKit quota, so cap the burst.
     if (match[2] && request.method === 'POST') {
-      if (await overLimit(env.TOKEN_LIMIT, request)) return fail(429, 'Too many requests');
-      const body = TokenRequestSchema.safeParse(await request.json().catch(() => null));
-      const identity = cleanIdentity(body.data?.identity);
-      const ticket = body.data?.ticket.trim();
-      if (!identity || !ticket) return fail(400, 'identity and admission ticket required');
-      if (!(await roomStub(env, roomId).canMintToken(identity, ticket))) {
-        return fail(403, 'Join the room before requesting a video token');
+      if (await overLimit(env.MEDIA_LIMIT, request)) return fail(429, 'Too many requests');
+      if (!sfu) return fail(503, 'Video is not configured');
+      const body = await request.json().catch(() => null);
+      try {
+        return await handleMedia(match[2], body, sfu, roomStub(env, roomId));
+      } catch (err) {
+        console.error('media', match[2], err);
+        const upstream = err instanceof SfuError || (err as Error)?.name === 'TimeoutError';
+        return fail(upstream ? 502 : 500, 'The video service had a problem');
       }
-      if (!livekit) return fail(503, 'Video is not configured');
-      const token = await mintToken(livekit, roomId, identity, cleanName(body.data?.name));
-      return Response.json({ roomId, identity, token, url: livekit.url });
     }
 
     return fail(405, 'Method not allowed');

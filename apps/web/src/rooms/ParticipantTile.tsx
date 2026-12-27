@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ConnectionQuality } from 'livekit-client';
-import type { ParticipantInfo } from '../lib/useLiveKitRoom.js';
+import type { Quality } from '../lib/mediaClient.js';
+import type { ParticipantInfo } from '../lib/useMedia.js';
 
-const QUALITY_COLOR: Record<string, string> = {
-  [ConnectionQuality.Excellent]: 'bg-emerald-400',
-  [ConnectionQuality.Good]: 'bg-emerald-400',
-  [ConnectionQuality.Poor]: 'bg-amber-400',
-  [ConnectionQuality.Lost]: 'bg-red-500',
-  [ConnectionQuality.Unknown]: 'bg-ink-700',
+const QUALITY_COLOR: Record<Quality, string> = {
+  good: 'bg-emerald-400',
+  poor: 'bg-amber-400',
+  lost: 'bg-red-500',
+  unknown: 'bg-ink-700',
 };
 
 interface Props {
@@ -38,7 +37,7 @@ const DRAG_THRESHOLD = 14; // px of movement before a press becomes a box-drag r
 /**
  * One participant's overhead feed: video + name label + turn dot. The <video> element is exposed
  * via ref for Phase 2 (click-to-identify grabs frames from it). `muted` on local avoids hearing
- * your own audio; remote audio is rendered separately by the LiveKit hook.
+ * your own audio; remote audio is played separately by MediaClient.
  */
 export function ParticipantTile({
   info,
@@ -61,13 +60,13 @@ export function ParticipantTile({
     const el = videoRef.current;
     const track = info.videoTrack;
     if (!el || !track) return;
-    track.attach(el);
+    el.srcObject = new MediaStream([track]);
     return () => {
-      track.detach(el);
+      el.srcObject = null;
     };
   }, [info.videoTrack]);
 
-  const hasVideo = !!info.videoTrack && !info.videoMuted;
+  const hasVideo = !!info.videoTrack && !info.stalled;
   const canIdentify = !!onIdentify && hasVideo;
   const canDrag = !!onIdentifyRegion && hasVideo;
 
@@ -77,8 +76,6 @@ export function ParticipantTile({
     if (!canIdentify && !canDrag && !onClick) return;
     dragStart.current = { x: e.clientX, y: e.clientY };
     if (canIdentify || canDrag) onPrepareIdentify?.();
-    // Ask for full-res delivery now so the high layer is arriving by the time frames are sampled.
-    if (canIdentify || canDrag) info.boostQuality?.();
   }
 
   function onPointerMove(e: React.PointerEvent) {
@@ -171,7 +168,7 @@ export function ParticipantTile({
       />
       {!hasVideo && (
         <div className="absolute inset-0 grid place-items-center text-ink-300/40">
-          <span className="text-sm">{info.videoTrack ? 'camera off' : 'no camera feed'}</span>
+          <span className="text-sm">{info.videoTrack ? 'connection lost' : 'no camera feed'}</span>
         </div>
       )}
 
@@ -187,7 +184,7 @@ export function ParticipantTile({
           {info.isLocal && <span className="ml-1 text-ink-300/60">(you)</span>}
         </span>
         <span
-          className={`h-2 w-2 shrink-0 rounded-full ${QUALITY_COLOR[info.quality] ?? 'bg-ink-700'}`}
+          className={`h-2 w-2 shrink-0 rounded-full ${QUALITY_COLOR[info.quality]}`}
           title={`connection: ${info.quality}`}
         />
         {lore !== undefined && (

@@ -18,10 +18,10 @@
   // Per player IP, per Cloudflare location. Namespace ids are account-wide.
   "ratelimits": [
     { "name": "CREATE_LIMIT", "namespace_id": "730101", "simple": { "limit": 15, "period": 60 } },
-    { "name": "TOKEN_LIMIT", "namespace_id": "730102", "simple": { "limit": 40, "period": 60 } },
+    { "name": "MEDIA_LIMIT", "namespace_id": "730102", "simple": { "limit": 120, "period": 60 } },
     { "name": "CONNECT_LIMIT", "namespace_id": "730103", "simple": { "limit": 60, "period": 60 } }
   ],
-  // LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET are secrets: `wrangler secret put <NAME>`.
-  // Locally they come from .dev.vars, defaulting to a `livekit-server --dev` instance.
+  // SFU_APP_ID / SFU_APP_SECRET are secrets: `wrangler secret put <NAME>`. Locally they come from
+  // .dev.vars; without them video goes through tools/dev-sfu.mjs.
   "dev": { "port": 8787 }
 }

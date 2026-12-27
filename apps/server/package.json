@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@inklink/shared": "*",
-    "livekit-server-sdk": "^2.9.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-// Stable per-browser identity (the join key shared by the ws room state and LiveKit). Persisted
+// Stable per-browser identity (the join key shared by room state and video). Persisted
 // so a refresh rejoins as the same participant rather than spawning a duplicate.
 const ID_KEY = 'inklink.identity';
 const NAME_KEY = 'inklink.name';

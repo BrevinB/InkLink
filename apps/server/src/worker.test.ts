@@ -2,10 +2,10 @@
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { env as rawEnv, exports } from 'cloudflare:workers';
 import type { RoomState, ServerMessage } from '@inklink/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from './env.js';
-import { livekitConfig } from './livekit.js';
 import { EMPTY_ROOM_MS, MAX_SOCKETS_PER_ROOM, PLAYER_GRACE_MS } from './room.js';
+import { sfuConfig } from './sfu.js';
 
 const env = rawEnv as unknown as Env;
 const worker = (exports as unknown as { default: Fetcher }).default;
@@ -181,35 +181,117 @@ describe('rooms', () => {
   });
 });
 
-describe('video tokens', () => {
-  it('requires the ticket of a live, admitted socket', async () => {
-    const id = newRoom();
-    const ann = await connect(id, 'a', 'Ann');
-    const ticket = ann.ticket();
-    const ok = await post(`/api/rooms/${id}/token`, { identity: 'a', name: 'Ann', ticket });
-    expect(ok.status).toBe(200);
-    const { token, url } = await ok.json<{ token: string; url: string }>();
-    expect(url).toBe('wss://test.livekit.cloud');
-    const claims = JSON.parse(atob(token.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/')));
-    expect(claims).toMatchObject({ sub: 'a', name: 'Ann', video: { room: id, roomJoin: true } });
+describe('video', () => {
+  const calls: { path: string; auth: string | null; body: any }[] = [];
+  let sessions = 0;
+  beforeEach(() => {
+    calls.length = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const req = new Request(input as RequestInfo, init);
+      const path = req.url.replace('https://rtc.live.cloudflare.com/v1/apps/test-app', '');
+      const text = await req.text();
+      const body = text ? JSON.parse(text) : null;
+      calls.push({ path, auth: req.headers.get('authorization'), body });
+      if (path === '/sessions/new') return Response.json({ sessionId: `sfu${sessions++}` });
+      if (!path.endsWith('/tracks/new')) return Response.json({});
+      const pulling = body.tracks[0].location === 'remote';
+      return Response.json({
+        sessionDescription: { type: pulling ? 'offer' : 'answer', sdp: 'sfu-sdp' },
+        tracks: body.tracks.map((_: unknown, i: number) => ({ mid: String(i) })),
+      });
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
 
-    const status = async (room: string, body: unknown) =>
-      (await post(`/api/rooms/${room}/token`, body)).status;
-    expect(await status(id, { identity: 'b', ticket })).toBe(403);
-    expect(await status(newRoom(), { identity: 'a', ticket })).toBe(403);
-    expect(await status(id, { identity: 'a', ticket: 'made-up' })).toBe(403);
-    expect(await status(id, { identity: 'a' })).toBe(400);
-    ann.ws.close(1000);
-    await waitOffline(id, 'a');
-    expect(await status(id, { identity: 'a', ticket })).toBe(403);
+  const media = async (room: string, action: string, body: object) => {
+    const res = await post(`/api/rooms/${room}/media/${action}`, body);
+    return { status: res.status, body: await res.json<any>() };
+  };
+  const auth = (c: Awaited<ReturnType<typeof connect>>, identity: string) => ({
+    identity,
+    ticket: c.ticket(),
+  });
+  const camera = { offer: 'sdp', tracks: [{ mid: '0', kind: 'camera' }] };
+  const live = { camera: true, mic: false, simulcast: true };
+
+  it("carries one player's camera to another without exposing the secret", async () => {
+    const id = newRoom();
+    const ann = await connect(id, 'a');
+    const bob = await connect(id, 'b');
+    const pub = await media(id, 'publish', { ...auth(ann, 'a'), ...camera });
+    expect(pub).toMatchObject({ status: 200, body: { answer: 'sfu-sdp' } });
+    const session = pub.body.session;
+    expect(bob.player('a')?.media).toBeUndefined(); // not until Ann says it's connected
+    await media(id, 'announce', { ...auth(ann, 'a'), session, media: live });
+    await vi.waitFor(() => expect(bob.player('a')?.media).toEqual({ id: session, ...live }));
+
+    const pull = await media(id, 'pull', {
+      ...auth(bob, 'b'),
+      tracks: [{ publication: session, kind: 'camera' }],
+    });
+    expect(pull.body).toMatchObject({ offer: 'sfu-sdp', mids: ['0'] });
+    expect(calls.at(-1)!.body.tracks[0]).toMatchObject({
+      location: 'remote',
+      sessionId: session,
+      trackName: 'camera',
+      simulcast: { preferredRid: 'f' },
+    });
+    expect(calls.every((c) => c.auth === 'Bearer test-secret')).toBe(true);
+    expect(JSON.stringify([pub.body, pull.body, bob.seen])).not.toContain('test-secret');
+
+    const done = { ...auth(bob, 'b'), session: pull.body.session };
+    expect((await media(id, 'answer', { ...done, answer: 'sdp' })).status).toBe(200);
+    expect((await media(id, 'close', { ...done, mids: ['0'] })).status).toBe(200);
+    ann.ws.close(1000); // left on purpose
+    await vi.waitFor(() => expect(bob.player('a')?.media).toBeUndefined());
   });
 
-  it('never falls back to the public dev key off this machine', () => {
-    const none = {} as Env;
-    expect(livekitConfig(none, 'localhost')?.apiKey).toBe('devkey');
-    expect(livekitConfig(none, 'inklink.test')).toBeNull();
-    const dev = { LIVEKIT_URL: 'wss://x', LIVEKIT_API_KEY: 'devkey', LIVEKIT_API_SECRET: 's' };
-    expect(livekitConfig(dev as Env, 'inklink.test')).toBeNull();
+  it("requires a live ticket, and only allows the caller's own sessions", async () => {
+    const id = newRoom();
+    const ann = await connect(id, 'a');
+    const bob = await connect(id, 'b');
+    const { session } = (await media(id, 'publish', { ...auth(ann, 'a'), ...camera })).body;
+    calls.length = 0;
+    const status = async (action: string, body: object, room = id) =>
+      (await media(room, action, body)).status;
+    const madeUp = 'x'.repeat(64);
+    expect(await status('publish', { identity: 'a', ticket: madeUp, ...camera })).toBe(403);
+    expect(await status('publish', { ...auth(ann, 'b'), ...camera })).toBe(403);
+    expect(await status('publish', { ...auth(ann, 'a'), ...camera }, newRoom())).toBe(403);
+    expect(await status('close', { ...auth(bob, 'b'), session, mids: ['0'] })).toBe(403);
+    expect(await status('announce', { ...auth(bob, 'b'), session, media: live })).toBe(403);
+    expect(await status('nonsense', auth(ann, 'a'))).toBe(400);
+    const ticket = auth(ann, 'a');
+    ann.ws.close(1000);
+    await waitOffline(id, 'a');
+    expect(await status('publish', { ...ticket, ...camera })).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('only lets players pull feeds from their own room', async () => {
+    const [one, two] = [newRoom(), newRoom()];
+    const ann = await connect(one, 'a');
+    const eve = await connect(two, 'e');
+    const { session } = (await media(one, 'publish', { ...auth(ann, 'a'), ...camera })).body;
+    await media(one, 'announce', { ...auth(ann, 'a'), session, media: live });
+    const tracks = [{ publication: session, kind: 'camera' }];
+    expect((await media(two, 'pull', { ...auth(eve, 'e'), tracks })).status).toBe(409);
+  });
+
+  it("keeps feeds announced across a reconnect, so a deploy doesn't interrupt video", async () => {
+    const id = newRoom();
+    const ann = await connect(id, 'a');
+    const { session } = (await media(id, 'publish', { ...auth(ann, 'a'), ...camera })).body;
+    await media(id, 'announce', { ...auth(ann, 'a'), session, media: live });
+    await evictDurableObject(stubFor(id), { webSockets: 'close' });
+    const back = await connect(id, 'a');
+    expect(back.player('a')?.media?.id).toBe(session);
+    expect((await media(id, 'announce', { ...auth(back, 'a'), session, media: live })).status).toBe(200);
+  });
+
+  it('only uses the local stand-in on this machine', () => {
+    expect(sfuConfig({} as Env, 'localhost')?.base).toContain('127.0.0.1');
+    expect(sfuConfig({} as Env, 'inklink.test')).toBeNull();
   });
 });
 

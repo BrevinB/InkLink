@@ -12,10 +12,7 @@ to a full two-device card-identify run. Start at the top; each section builds on
 ## 0. Prerequisites
 
 - **Node ≥ 20** (built/tested on Node 22–26), **npm** (comes with Node).
-- For video: **LiveKit**. Local dev needs the LiveKit server binary:
-  ```bash
-  brew install livekit         # macOS; see https://docs.livekit.io for other OSes
-  ```
+- Local video runs through a headless browser: `npx playwright install chromium` once.
 - A webcam (built-in is fine). Two devices (laptop + phone) make the best test but aren't required.
 
 Install dependencies once:
@@ -28,13 +25,13 @@ start.
 
 ---
 
-## 1. Automated checks (no camera, no LiveKit — ~1 minute)
+## 1. Automated checks (no camera — ~1 minute)
 
 Run these first. If they're green, the data pipeline, recognition core, and server logic are sound.
 
 ```bash
 npm run smoke        # catalog + image manifest + hash index invariants
-npm test             # 53 unit/integration tests
+npm test             # 56 unit/integration tests
 npm run typecheck    # full TypeScript check across all packages
 npm run build  # production web bundle sanity check
 ```
@@ -42,7 +39,7 @@ npm run build  # production web bundle sanity check
 **Expected:**
 - `npm run smoke` ends with `PASS` and prints `3561 cards · 28 sets`, `3547 local · 14 remote-only`,
   and full 3,561-card pHash + ORB coverage.
-- `npm test` → `Test Files 6 passed`, `Tests 53 passed`. This includes the important one:
+- `npm test` → `Test Files 6 passed`, `Tests 56 passed`. This includes the important one:
   *pHash-alone identifies real card images with no OCR* (proves the matching core works end-to-end).
 - `npm run typecheck` prints nothing and exits 0.
 - The configured build ends with `✓ built in …` and lists chunks (the big `opencv-*.js` is
@@ -58,6 +55,12 @@ the right card (OpenCV worker + localization + pHash + OCR + fusion, end to end)
 node tools/identify-e2e.mjs        # needs the legacy image dir (LEGACY_ROOT) for test images
 ```
 
+**Video end to end (no camera needed):** real browsers join one room and check video, audio, refresh,
+leaving, and identifying a card off another player's feed. Works against the live site too.
+```bash
+BASE_URL=http://localhost:5173 node tools/video-e2e.mjs
+```
+
 **Real-photo accuracy (needs the private photos in `tools/ml/realdata`):** clicks 257 hand-labelled
 cards in real table photos through the production pipeline and reports accuracy and speed.
 ```bash
@@ -71,14 +74,6 @@ MIN_TOP3=0.95 node tools/identify-bench.mjs   # last run: 98.8% top-1, ~1.1s med
 This exercises rooms, video publish/subscribe, layout sync, counters, and the identify UI on
 `localhost` (so the camera works).
 
-**Terminal 1 — LiveKit:**
-```bash
-livekit-server --dev
-```
-Leave it running. It prints `starting LiveKit server` and listens on `ws://localhost:7880` with the
-well-known dev key/secret the app already defaults to.
-
-**Terminal 2 — the app:**
 ```bash
 npm run dev
 ```
@@ -97,9 +92,6 @@ This starts the Worker on **:8787** and the web client on **:5173**, which proxi
 
 Now walk the [feature checklist in §5](#5-feature-test-checklist).
 
-> **No LiveKit running?** You can still test the landing page, room creation, the join form, and
-> the *graceful* "Couldn't connect to the video server" screen — only the actual video needs
-> `livekit-server --dev`.
 
 ---
 
@@ -154,7 +146,7 @@ because it's an insecure origin. Pick one fix:
 **Option 1 — Use the deployed site (recommended).** `npm run deploy`, then open it on both devices.
 Any two devices on any network can join by link, which is the actual product.
 
-**Option 2 — Tunnel your local copy.** Point `apps/server/.dev.vars` at a LiveKit Cloud project, then
+**Option 2 — Tunnel your local copy.** Put real SFU keys in `apps/server/.dev.vars`, then
 run `npm run dev` and expose the web port (it proxies the API): `cloudflared tunnel --url
 http://localhost:5173`. Vite must be told to accept the tunnel's hostname (`server.allowedHosts`).
 
@@ -200,7 +192,7 @@ Tick these off in the two-tab (or two-device) session:
 
 **Resilience**
 - [ ] **Refresh** a tab mid-game → it rejoins the same room with **lore/ink intact** (within ~90s).
-- [ ] Briefly drop Wi-Fi / stop & restart `livekit-server` → the feed reconnects without a full
+- [ ] Briefly drop Wi-Fi → the feed reconnects without a full
       rejoin.
 - [ ] Open on a phone-width window (or DevTools device mode) → layout is usable; counters become a
       bottom sheet.
@@ -212,10 +204,10 @@ Tick these off in the two-tab (or two-device) session:
 
 ## 6. Production-style check (optional)
 
-Serve the production build from the real Worker runtime, with `livekit-server --dev` running:
+Serve the production build from the real Worker runtime, with `npm run dev:sfu` running:
 ```bash
 npm run build && npm -w @inklink/server run dev   # everything on http://localhost:8787
-curl -s localhost:8787/health                     # -> {"ok":true,"livekit":"ws://localhost:7880"}
+curl -s localhost:8787/health                     # -> {"ok":true,"video":"configured"}
 ```
 Stop and restart it mid-game: both tabs should reconnect with lore intact.
 
@@ -226,14 +218,12 @@ Stop and restart it mid-game: both tabs should reconnect with lore intact.
 | Symptom | Cause / fix |
 |---|---|
 | Camera picker is empty / "access denied" | Page isn't a secure context. Use `localhost`, or `https`/a tunnel (see §4). Also check the browser's camera permission for the site. |
-| "Couldn't connect to the video server" | `livekit-server --dev` isn't running, or `LIVEKIT_URL` is wrong. Start LiveKit; check the header status text. |
+| "Couldn't connect to the video server" | Locally: check the `[video]` log line; run `npx playwright install chromium`. Live: `/health` says whether the keys are set; otherwise the network may block UDP (see `DEPLOY.md`). |
 | Feeds connect but you see no video | The other tab hasn't granted camera, or both tabs are fighting over one camera — grant access in each; try different browsers. |
-| Mixed-content / `ws` blocked on https | On an `https` page, `LIVEKIT_URL` must be `wss://` (not `ws://`). LiveKit Cloud gives `wss`. |
 | "Cross-origin requests are not allowed" | The page and API must share an origin. Open the app through Vite or the Worker, not a third host. |
 | First card identify hangs a few seconds | Expected — OpenCV (~10MB) and the Tesseract worker load on first use, then cache. |
 | Identify is wrong/low-confidence | Improve framing: overhead, even light, card fills the frame, reduce foil glare. Use the alternates / manual search. |
-| `livekit-server: command not found` | Install it (`brew install livekit`) or use LiveKit Cloud. |
-| Port already in use (8787/5173/7880) | Stop the other process. Vite picks the next free port by itself. |
+| Port already in use (8787/5173/8790) | Stop the other process. Vite picks the next free port by itself. |
 
 ---
 

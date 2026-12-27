@@ -21,13 +21,15 @@ for the identify pipeline.
 - `node tools/identify-bench.mjs` — accuracy on 257 real table cards (needs `npm run dev` and the
   private photos in `tools/ml/realdata`). Run it before and after any recognition change.
 - `npm test` — Vitest.
-- `npm run dev` / `npm run build` — Vite + `wrangler dev`, production web build.
+- `node tools/video-e2e.mjs` — real browsers in one room (needs `npm run dev`). Run it after any
+  change to `mediaClient.ts`, `media.ts` or `room.ts`.
+- `npm run dev` / `npm run build` — Vite + `wrangler dev` + a local video stand-in, production web build.
 - `npm run deploy` — typecheck, test, build, and ship everything to Cloudflare (`DEPLOY.md`).
 
 ## Layout
 ```
 apps/web        React+TS+Vite client (rooms, identify, gameaids, lib)
-apps/server     Cloudflare Worker + one Durable Object per room: state, LiveKit token minting
+apps/server     Cloudflare Worker + one Durable Object per room: state + video signalling
 packages/shared zod schemas + shared types (RoomState, IdentifyResult, …)
 packages/card-data  normalized catalog + image manifest + Card types + build script
 packages/phash  DCT pHash + Hamming nearest-neighbor index (shared web+tools)

@@ -1,5 +1,4 @@
-# Optional. Copy to .dev.vars to use a real LiveKit project locally. Without it, `npm run dev` uses
-# a local `livekit-server --dev`.
-LIVEKIT_URL=wss://<your-project>.livekit.cloud
-LIVEKIT_API_KEY=
-LIVEKIT_API_SECRET=
+# Optional. Copy to .dev.vars to use real Cloudflare video locally. Without it, `npm run dev` uses
+# the local stand-in, tools/dev-sfu.mjs.
+SFU_APP_ID=
+SFU_APP_SECRET=

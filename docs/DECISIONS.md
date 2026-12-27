@@ -56,14 +56,17 @@ the pHash tool needs `sharp`.
 Free, no paywall on any card content, persistent "Not affiliated with / endorsed by Disney or
 Ravensburger" disclaimer. Enforced as a project rule in `CLAUDE.md`.
 
-## D11 — Hosting: one Cloudflare Worker, LiveKit Cloud for video  **[Δ plan]**
+## D11 — Hosting: everything on Cloudflare  **[Δ plan]**
 Replaced Vercel (web) + an always-on Fly machine (Fastify, rooms in memory) in December 2026. A Fly
 restart wiped every game and it could never grow past one machine. Now each room is a Durable Object
 that persists every change and sleeps when idle, and the web client ships in the same deploy, so there
-is no CORS, no cross-host config, and nothing to keep warm. Video stays on LiveKit: moving to
-Cloudflare Realtime would mean rewriting the media layer. Revisit if LiveKit's bandwidth cap bites.
+is no CORS, no cross-host config, and nothing to keep warm.
+
+Video moved from LiveKit Cloud to Cloudflare's Realtime SFU at the same time: 1,000 GB free a month
+against 50, and one account. It has no client SDK, so `apps/web/src/lib/mediaClient.ts` is ours. Player-
+to-player video was the alternative; it needs three uploads per person at four players and exposes IPs.
+Revisit if maintaining the media client becomes a burden.
 
 ## Open questions deferred
-- LiveKit Cloud vs self-hosted (Phase 1) — start with Cloud free tier.
 - Bundle vs hotlink images (D7) — revisit after Phase 2.
 - Max players v1 — lock to 2, design state for 4.

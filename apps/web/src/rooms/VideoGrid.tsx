@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { RoomLayout } from '@inklink/shared';
-import type { ParticipantInfo } from '../lib/useLiveKitRoom.js';
+import type { ParticipantInfo } from '../lib/useMedia.js';
 import { ParticipantTile } from './ParticipantTile.js';
 
 export interface Seat {
