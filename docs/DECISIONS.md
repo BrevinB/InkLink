@@ -48,13 +48,20 @@ hashes a comparable OpenCV-flattened full-card crop. Cards without a local image
 counted (backfill from CDN later). Phase 2 may refine to an art-only crop on both sides.
 
 ## D9 — Tooling
-TypeScript ESM throughout. Vite (web), `tsx` (server + tools + build scripts), Vitest (tests).
+TypeScript ESM throughout. Vite (web), Wrangler (server), `tsx` (tools + build scripts), Vitest (tests).
 The catalog build script uses **only Node built-ins** (no deps) so it runs before any install;
 the pHash tool needs `sharp`.
 
 ## D10 — Community Code compliance (non-negotiable, from the plan)
 Free, no paywall on any card content, persistent "Not affiliated with / endorsed by Disney or
 Ravensburger" disclaimer. Enforced as a project rule in `CLAUDE.md`.
+
+## D11 — Hosting: one Cloudflare Worker, LiveKit Cloud for video  **[Δ plan]**
+Replaced Vercel (web) + an always-on Fly machine (Fastify, rooms in memory) in December 2026. A Fly
+restart wiped every game and it could never grow past one machine. Now each room is a Durable Object
+that persists every change and sleeps when idle, and the web client ships in the same deploy, so there
+is no CORS, no cross-host config, and nothing to keep warm. Video stays on LiveKit: moving to
+Cloudflare Realtime would mean rewriting the media layer. Revisit if LiveKit's bandwidth cap bites.
 
 ## Open questions deferred
 - LiveKit Cloud vs self-hosted (Phase 1) — start with Cloud free tier.

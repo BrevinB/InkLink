@@ -4,20 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "start": "tsx src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/server.mjs --external:fastify --external:@fastify/cors --external:@fastify/websocket --external:@fastify/rate-limit --external:livekit-server-sdk",
-    "start:prod": "node --env-file-if-exists=.env dist/server.mjs"
+    "predev": "mkdir -p ../web/dist",
+    "dev": "wrangler dev",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@fastify/cors": "^11.4.3",
-    "@fastify/rate-limit": "^11.3.1",
-    "@fastify/websocket": "^11.0.1",
     "@inklink/shared": "*",
-    "fastify": "^5.12.10",
-    "livekit-server-sdk": "^2.9.2"
+    "livekit-server-sdk": "^2.9.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "wrangler": "^4.177.0"
   }
 }

@@ -1,5 +1,3 @@
-import { SERVER_URL } from './env.js';
-
 export interface TokenResponse {
   roomId: string;
   identity: string;
@@ -14,13 +12,13 @@ export interface RoomInfo {
 }
 
 export async function createRoom(): Promise<string> {
-  const res = await fetch(`${SERVER_URL}/api/rooms`, { method: 'POST' });
+  const res = await fetch('/api/rooms', { method: 'POST' });
   if (!res.ok) throw new Error(`Failed to create room (${res.status})`);
   return (await res.json()).roomId as string;
 }
 
 export async function getRoomInfo(roomId: string): Promise<RoomInfo> {
-  const res = await fetch(`${SERVER_URL}/api/rooms/${encodeURIComponent(roomId)}`);
+  const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`);
   if (!res.ok) throw new Error(`Failed to look up room (${res.status})`);
   return res.json();
 }
@@ -31,7 +29,7 @@ export async function getToken(
   name: string,
   ticket: string,
 ): Promise<TokenResponse> {
-  const res = await fetch(`${SERVER_URL}/api/rooms/${encodeURIComponent(roomId)}/token`, {
+  const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ identity, name, ticket }),

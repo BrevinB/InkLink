@@ -1,0 +1,27 @@
+// The whole deployment: the built web client as static assets, plus this Worker for /api and /ws.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "inklink",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    // Everything else is served straight from the CDN without invoking the Worker.
+    "run_worker_first": ["/api/*", "/ws", "/health"]
+  },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Per player IP, per Cloudflare location. Namespace ids are account-wide.
+  "ratelimits": [
+    { "name": "CREATE_LIMIT", "namespace_id": "730101", "simple": { "limit": 15, "period": 60 } },
+    { "name": "TOKEN_LIMIT", "namespace_id": "730102", "simple": { "limit": 40, "period": 60 } },
+    { "name": "CONNECT_LIMIT", "namespace_id": "730103", "simple": { "limit": 60, "period": 60 } }
+  ],
+  // LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET are secrets: `wrangler secret put <NAME>`.
+  // Locally they come from .dev.vars, defaulting to a `livekit-server --dev` instance.
+  "dev": { "port": 8787 }
+}

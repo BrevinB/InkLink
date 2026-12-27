@@ -10,6 +10,8 @@ coverage/
 .env
 .env.*
 !.env.example
+.dev.vars
+.wrangler/
 
 # OS
 .DS_Store

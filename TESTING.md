@@ -34,23 +34,22 @@ Run these first. If they're green, the data pipeline, recognition core, and serv
 
 ```bash
 npm run smoke        # catalog + image manifest + hash index invariants
-npm test             # 51 unit/integration tests
+npm test             # 53 unit/integration tests
 npm run typecheck    # full TypeScript check across all packages
-VITE_SERVER_URL=https://example.invalid npm run build  # production web bundle sanity check
+npm run build  # production web bundle sanity check
 ```
 
 **Expected:**
 - `npm run smoke` ends with `PASS` and prints `3561 cards · 28 sets`, `3547 local · 14 remote-only`,
   and full 3,561-card pHash + ORB coverage.
-- `npm test` → `Test Files 6 passed`, `Tests 51 passed`. This includes the important one:
+- `npm test` → `Test Files 6 passed`, `Tests 53 passed`. This includes the important one:
   *pHash-alone identifies real card images with no OCR* (proves the matching core works end-to-end).
 - `npm run typecheck` prints nothing and exits 0.
 - The configured build ends with `✓ built in …` and lists chunks (the big `opencv-*.js` is
-  expected). An unconfigured production build intentionally fails instead of shipping a localhost
-  backend URL.
+  expected).
 
-> What this does **not** test: live video, the in-browser camera→OpenCV→OCR pipeline, and the
-> Docker image. Those need a browser/camera and are covered below.
+> What this does **not** test: live video, or the in-browser camera→OpenCV→OCR
+> pipeline. Those need a browser/camera and are covered below.
 
 **Headless identify e2e (no camera needed):** with `npm run dev` running, this renders real card
 images into a fake video feed in headless Chromium, clicks them, and checks the pipeline returns
@@ -83,7 +82,7 @@ well-known dev key/secret the app already defaults to.
 ```bash
 npm run dev
 ```
-This starts the API server on **:3001** and the web client on **:5173** (you'll see colored
+This starts the Worker on **:8787** and the web client on **:5173**, which proxies to it (you'll see colored
 `server` / `web` logs). Wait for `Local: http://localhost:5173/`.
 
 **In the browser:**
@@ -152,23 +151,12 @@ The intended experience is **phone = overhead cam, laptop = the table view** (or
 different networks). The blocker: a phone loading `http://<laptop-ip>:5173` gets **no camera**
 because it's an insecure origin. Pick one fix:
 
-**Option 1 — Tunnel (quickest for a one-off test).** Expose both the web and the server over https:
-```bash
-# install a tunnel, e.g. cloudflared or ngrok
-ngrok http 5173      # gives https URL for the web
-ngrok http 3001      # gives https URL for the server  (or run two tunnels)
-```
-Then start the web pointed at the server tunnel:
-```bash
-VITE_SERVER_URL=https://<server-tunnel> npm run dev:web
-```
-Open the **web https URL** on both devices. (LiveKit dev server is also `ws://` — for a fully
-remote test you'll want LiveKit Cloud, see Option 2.)
+**Option 1 — Use the deployed site (recommended).** `npm run deploy`, then open it on both devices.
+Any two devices on any network can join by link, which is the actual product.
 
-**Option 2 — Deploy it (most realistic).** Follow `DEPLOY.md`: LiveKit Cloud + the server on
-Fly + the web on Vercel. You get real `https`/`wss`, and any two devices on any
-network can join by link — which is the actual product. This is the recommended way to test the
-"friends across the world" scenario.
+**Option 2 — Tunnel your local copy.** Point `apps/server/.dev.vars` at a LiveKit Cloud project, then
+run `npm run dev` and expose the web port (it proxies the API): `cloudflared tunnel --url
+http://localhost:5173`. Vite must be told to accept the tunnel's hostname (`server.allowedHosts`).
 
 **Option 3 — Same machine, two browsers** stays on `localhost` and needs none of the above; it just
 can't validate the phone-as-camera ergonomics.
@@ -222,23 +210,14 @@ Tick these off in the two-tab (or two-device) session:
 
 ---
 
-## 6. Production-style server check (optional)
+## 6. Production-style check (optional)
 
-Verify the bundled server (what ships in Docker) boots and mints tokens:
+Serve the production build from the real Worker runtime, with `livekit-server --dev` running:
 ```bash
-npm -w @inklink/server run build         # esbuild -> apps/server/dist/server.mjs (~131KB)
-PORT=3001 LIVEKIT_URL=wss://example.livekit.cloud \
-  LIVEKIT_API_KEY=k LIVEKIT_API_SECRET=s CORS_ORIGIN=http://localhost:5173 \
-  npm -w @inklink/server run start:prod
-# in another terminal:
-curl -s localhost:3001/health           # -> {"ok":true,"livekit":"wss://...","devLiveKit":false}
+npm run build && npm -w @inklink/server run dev   # everything on http://localhost:8787
+curl -s localhost:8787/health                     # -> {"ok":true,"livekit":"ws://localhost:7880"}
 ```
-Docker image (needs Docker running; built from the repo root):
-```bash
-docker build -f apps/server/Dockerfile -t inklink-server .
-docker run -p 3001:8080 -e LIVEKIT_URL=... -e LIVEKIT_API_KEY=... -e LIVEKIT_API_SECRET=... \
-  -e CORS_ORIGIN=... inklink-server
-```
+Stop and restart it mid-game: both tabs should reconnect with lore intact.
 
 ---
 
@@ -250,11 +229,11 @@ docker run -p 3001:8080 -e LIVEKIT_URL=... -e LIVEKIT_API_KEY=... -e LIVEKIT_API
 | "Couldn't connect to the video server" | `livekit-server --dev` isn't running, or `LIVEKIT_URL` is wrong. Start LiveKit; check the header status text. |
 | Feeds connect but you see no video | The other tab hasn't granted camera, or both tabs are fighting over one camera — grant access in each; try different browsers. |
 | Mixed-content / `ws` blocked on https | On an `https` page, `LIVEKIT_URL` must be `wss://` (not `ws://`). LiveKit Cloud gives `wss`. |
-| CORS error in the console | Server `CORS_ORIGIN` must exactly match the web origin (scheme + host + port). In dev it defaults to allow-all; in prod set it. |
+| "Cross-origin requests are not allowed" | The page and API must share an origin. Open the app through Vite or the Worker, not a third host. |
 | First card identify hangs a few seconds | Expected — OpenCV (~10MB) and the Tesseract worker load on first use, then cache. |
 | Identify is wrong/low-confidence | Improve framing: overhead, even light, card fills the frame, reduce foil glare. Use the alternates / manual search. |
 | `livekit-server: command not found` | Install it (`brew install livekit`) or use LiveKit Cloud. |
-| Port already in use (3001/5173/7880) | Stop the other process or set `PORT` / Vite `--port`. |
+| Port already in use (8787/5173/7880) | Stop the other process. Vite picks the next free port by itself. |
 
 ---
 
@@ -265,8 +244,7 @@ matching (10/10 top-1 on real cards), the name/number/fusion matchers, server ro
 sync, room-full reject, reconnect-keeps-state, counter deltas, and prod-mode token minting.
 
 **Needs a human/browser to confirm (couldn't run headlessly):** live multi-person video, the
-in-browser camera→OpenCV→Tesseract identify pipeline end-to-end, the responsive layout feel, and
-the Docker image build. The two-tab run in §2 + the identify test in §3 cover all of these in ~15
+in-browser camera→OpenCV→Tesseract identify pipeline end-to-end, and the responsive layout feel. The two-tab run in §2 + the identify test in §3 cover all of these in ~15
 minutes.
 
 If something's off, the browser **DevTools console** (F12) and the `server`/`web` terminal logs are

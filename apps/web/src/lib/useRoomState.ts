@@ -9,6 +9,9 @@ import {
 } from '@inklink/shared';
 import { WS_URL } from './env.js';
 
+// Under the idle timeouts of common proxies; the server answers without waking the room.
+const PING_MS = 30_000;
+
 export interface RoomConnection {
   roomId: string;
   identity: string;
@@ -40,6 +43,7 @@ export function useRoomState(conn: RoomConnection | null): {
     if (!conn) return;
     let closedByUs = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let pingTimer: ReturnType<typeof setInterval> | undefined;
     let attempt = 0;
     setFatalError(null);
     setAdmissionTicket(null);
@@ -57,6 +61,7 @@ export function useRoomState(conn: RoomConnection | null): {
       ws.onopen = () => {
         attempt = 0;
         setConnected(true);
+        pingTimer = setInterval(() => ws.send('ping'), PING_MS);
         // A reconnect receives a fresh capability; never reuse one tied to the previous socket.
         setAdmissionTicket(null);
       };
@@ -75,6 +80,7 @@ export function useRoomState(conn: RoomConnection | null): {
         else if (msg.type === 'error') lastErrorRef.current = msg.message;
       };
       ws.onclose = (ev) => {
+        clearInterval(pingTimer);
         setConnected(false);
         setAdmissionTicket(null);
         if (closedByUs) return;
@@ -95,6 +101,7 @@ export function useRoomState(conn: RoomConnection | null): {
 
     return () => {
       closedByUs = true;
+      clearInterval(pingTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       wsRef.current?.close();
       wsRef.current = null;

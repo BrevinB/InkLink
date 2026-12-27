@@ -43,10 +43,10 @@ What I could **not** execute in this environment (needs a browser + cameras + Li
 ### Run it locally tomorrow
 ```bash
 livekit-server --dev            # terminal 1 (brew install livekit)
-npm run dev                     # terminal 2 (server :3001 + web :5173)
+npm run dev                     # terminal 2 (Worker :8787 + web :5173)
 # open http://localhost:5173 in two tabs, create a room, paste the URL in the other
 ```
-Deploy: see `DEPLOY.md` (LiveKit Cloud + Fly + Vercel/Netlify; needs your accounts).
+Deploy: see `DEPLOY.md` (Cloudflare + LiveKit Cloud).
 
 ### Not done (optional)
 - Phase 5 stretch: spectator mode, deck import, drag-box multi-identify, board snapshot.
@@ -56,5 +56,4 @@ Deploy: see `DEPLOY.md` (LiveKit Cloud + Fly + Vercel/Netlify; needs your accoun
 - Legacy assets (read-only): `/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper/`
 - `npm run typecheck` / `npm test` / `npm run build` must stay green before each commit.
 - Recognition design: `RECOGNITION.md`. Decisions: `docs/DECISIONS.md`. Data: `docs/DATA-NOTES.md`.
-- Hosting boundary: configs + docs are prepared, but the actual deploy (Vercel/Fly/LiveKit Cloud)
-  needs the owner's accounts/credentials — left as a documented one-command step.
+- Hosting: Cloudflare Worker + LiveKit Cloud since December 2026 (`docs/DECISIONS.md` D11).

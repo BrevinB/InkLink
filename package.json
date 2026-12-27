@@ -19,14 +19,16 @@
     "dev": "concurrently -n server,web -c magenta,cyan \"npm:dev:server\" \"npm:dev:web\"",
     "dev:server": "npm -w @inklink/server run dev",
     "dev:web": "npm -w @inklink/web run dev",
-    "typecheck": "tsc -b packages/shared packages/card-data packages/phash && npm -w @inklink/web run typecheck && tsc -p apps/server/tsconfig.json --noEmit",
+    "typecheck": "tsc -b packages/shared packages/card-data packages/phash && npm -w @inklink/web run typecheck && npm -w @inklink/server run typecheck",
+    "pretest": "mkdir -p apps/web/dist",
     "test": "vitest run",
     "build": "npm -w @inklink/web run build",
-    "build:orb-wasm": "node tools/build-orb-wasm.mjs"
+    "build:orb-wasm": "node tools/build-orb-wasm.mjs",
+    "deploy": "npm run typecheck && npm test && npm run build && npm -w @inklink/server exec wrangler deploy"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
-    "concurrently": "^9.1.0",
+    "concurrently": "^9.2.5",
     "playwright": "^1.60.0",
     "sharp": "^0.35.4",
     "tsx": "^4.19.2",

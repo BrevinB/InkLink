@@ -46,15 +46,14 @@ built this way and cover all 3,561 catalog cards.
 #    brew install livekit  (or see https://docs.livekit.io)
 livekit-server --dev
 
-# 2. In another terminal, boot the API server + web client:
-npm run dev          # server on :3001, web on :5173
+# 2. In another terminal, boot the Worker + web client:
+npm run dev          # web on :5173, proxying to the Worker on :8787
 
 # 3. Open http://localhost:5173 in two tabs/devices, create a room in one,
 #    paste the URL into the other. Each publishes its overhead camera.
 ```
 
-For production, point the server at a LiveKit Cloud project (free tier) via `LIVEKIT_URL`,
-`LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and the web at the API via `VITE_SERVER_URL`.
+Production is one Cloudflare Worker plus LiveKit Cloud: `npm run deploy`, see `DEPLOY.md`.
 
 The legacy *Ink Well Keeper* assets (card JSON + ~5.5k AVIF images) live **outside this repo** at
 `/Users/brevin/Developer/Inkwell Keeper/Inkwell Keeper/`. The build scripts read from there
@@ -65,7 +64,7 @@ self-contained — it does not need the legacy assets at runtime (images come fr
 
 ```
 apps/web        React+TS+Vite client            (Phase 1)
-apps/server     Fastify + ws + LiveKit tokens    (Phase 1)
+apps/server     Cloudflare Worker: rooms + LiveKit tokens
 packages/shared zod schemas (RoomState, IdentifyResult, messages)
 packages/card-data  normalized 3,561-card catalog + image manifest + helpers
 packages/phash  DCT-64 perceptual hash + Hamming nearest-neighbor index

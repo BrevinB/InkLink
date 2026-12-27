@@ -21,12 +21,13 @@ for the identify pipeline.
 - `node tools/identify-bench.mjs` — accuracy on 257 real table cards (needs `npm run dev` and the
   private photos in `tools/ml/realdata`). Run it before and after any recognition change.
 - `npm test` — Vitest.
-- `npm run dev` / `npm run build` — web + server dev, production web build.
+- `npm run dev` / `npm run build` — Vite + `wrangler dev`, production web build.
+- `npm run deploy` — typecheck, test, build, and ship everything to Cloudflare (`DEPLOY.md`).
 
 ## Layout
 ```
 apps/web        React+TS+Vite client (rooms, identify, gameaids, lib)
-apps/server     Fastify + ws: rooms, state, LiveKit token minting
+apps/server     Cloudflare Worker + one Durable Object per room: state, LiveKit token minting
 packages/shared zod schemas + shared types (RoomState, IdentifyResult, …)
 packages/card-data  normalized catalog + image manifest + Card types + build script
 packages/phash  DCT pHash + Hamming nearest-neighbor index (shared web+tools)
@@ -37,6 +38,8 @@ docs            DECISIONS.md, DATA-NOTES.md
 ## Code style
 - TypeScript ESM everywhere; `strict` + `noUncheckedIndexedAccess`. No `any` without a comment.
 - Validate external/peer data with zod (`packages/shared`). Server is the authority for room state.
+- Rooms hibernate: anything a later message needs goes in Durable Object storage or the socket's
+  attachment, never only in a class field.
 - Match the style of surrounding code. Keep comments at the same density as neighbors.
 - Recognition runs **client-side** on the viewer's machine — no per-click server round-trip.
 
