@@ -5,6 +5,7 @@
   "buildCommand": "mkdir -p .vercel-redirect && echo moved > .vercel-redirect/moved.txt",
   "outputDirectory": ".vercel-redirect",
   "redirects": [
+    { "source": "/", "destination": "https://inklink.pgrjbsgk5t.workers.dev/", "permanent": false },
     {
       "source": "/:path*",
       "destination": "https://inklink.pgrjbsgk5t.workers.dev/:path*",
